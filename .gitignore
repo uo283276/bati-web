@@ -1,0 +1,13 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Workspace (datos)
+workspace/
+
+# OS
+.DS_Store
+
+# Logs
+*.log
