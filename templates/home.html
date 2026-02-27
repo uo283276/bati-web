@@ -7,11 +7,30 @@
 <body style="font-family: system-ui; padding: 16px;">
   <h1>BATI Web MVP</h1>
 
+  <p>
+    <a href="/projects/new">Create new project (.gt)</a>
+  </p>
+
+  <h2>Projects (.gt)</h2>
+  <ul>
+    {% for p in projects %}
+      <li>{{ p }}</li>
+    {% endfor %}
+    {% if projects|length == 0 %}
+      <li><em>No projects yet.</em></li>
+    {% endif %}
+  </ul>
+
+  <hr />
+
   <h2>Docker test</h2>
   <form action="/docker-test" method="post">
     <button type="submit">Run Docker test</button>
   </form>
 
-  <p>Goal: click and see output from a Docker container.</p>
+  <h2>BATI test</h2>
+  <form action="/bati-test" method="post">
+    <button type="submit">Run BATI smoke test</button>
+  </form>
 </body>
 </html>

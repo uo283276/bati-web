@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>New BATI project</title>
+</head>
+<body style="font-family: system-ui; padding: 16px;">
+  <h1>Create new BATI project</h1>
+
+  <form action="/projects/new" method="post" style="display:grid; gap:12px; max-width: 720px;">
+    <label>
+      Project name
+      <input name="project_name" required placeholder="e.g. test" style="width:100%;" />
+    </label>
+
+    <label>
+      Results folder (relative to workspace)
+      <input name="results_path" value="results/" required style="width:100%;" />
+    </label>
+
+    <label>
+      Template sequence file (relative path, e.g. seqs/contig.seq)
+      <input name="template_seq_file" placeholder="seqs/contig.seq" style="width:100%;" />
+    </label>
+
+    <label>
+      Path to tblastn files (relative)
+      <input name="tbn_path" value="tbn/" required style="width:100%;" />
+    </label>
+
+    <label>
+      Path to known protein sequences (relative)
+      <input name="prots_path" value="prots/" required style="width:100%;" />
+    </label>
+
+    <label>
+      Protein extension
+      <input name="aa_ext" value="aa" required style="width:100%;" />
+    </label>
+
+    <fieldset style="padding: 12px;">
+      <legend>Optional nucleotide sequences</legend>
+
+      <label>
+        Path to known nucleotide sequences (relative)
+        <input name="nucs_path" value="seqs/" style="width:100%;" />
+      </label>
+
+      <label>
+        Nucleotide extension
+        <input name="nt_ext" value="seq" style="width:100%;" />
+      </label>
+    </fieldset>
+
+    <label>
+      DB path (relative; default matches your example)
+      <input name="dbpath" value="contig.seq" required style="width:100%;" />
+    </label>
+
+    <button type="submit">Create .gt</button>
+  </form>
+
+  <p style="margin-top:16px;">
+    <a href="/">← Back</a>
+  </p>
+</body>
+</html>
