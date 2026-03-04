@@ -13,12 +13,14 @@
 
   <h2>Projects (.gt)</h2>
   <ul>
-    {% for p in projects %}
-      <li>{{ p }}</li>
-    {% endfor %}
-    {% if projects|length == 0 %}
-      <li><em>No projects yet.</em></li>
-    {% endif %}
+  {% for p in projects %}
+    <li>
+      {{ p }}
+      <form action="/projects/{{ p }}/tbex-load" method="post" style="display:inline;">
+        <button type="submit">TBEX load</button>
+      </form>
+    </li>
+  {% endfor %}
   </ul>
 
   <hr />
