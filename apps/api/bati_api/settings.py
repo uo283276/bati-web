@@ -37,8 +37,8 @@ class Settings:
 
 def get_settings() -> Settings:
     workspace_dir = os.path.abspath(os.getenv("WORKSPACE_DIR", "workspace"))
-    bati_image = os.getenv("BATI_IMAGE", "mohingudino/bati:latest")
-    docker_platform = os.getenv("DOCKER_PLATFORM") or None
+    bati_image = os.getenv("BATI_IMAGE", "mohingudino/bati:v0.3")
+    docker_platform = os.getenv("DOCKER_PLATFORM", "linux/amd64") # Note: this is needed to run on Apple Silicon, but can be changed or left empty if not needed.
     default_run_timeout_s = int(os.getenv("DEFAULT_RUN_TIMEOUT_S", "300"))
     tbex_timeout_s = int(os.getenv("TBEX_TIMEOUT_S", "120"))
 
