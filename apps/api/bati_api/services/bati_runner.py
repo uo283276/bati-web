@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from typing import Optional, Sequence
 
 from .run_service import RunInfo, create_run, finish_run, write_text
-from .settings import get_settings
+from ..settings import get_settings
 from .workspace_service import ensure_workspace_structure
 
 
@@ -77,11 +77,12 @@ def _finalize_run(run: RunInfo, *, rc: int, stdout: str, stderr: str) -> RunResu
     )
 
 
-def run_shell(step: str, shell_cmd: str, *, timeout_s: Optional[int] = None) -> RunResult:
+def run_shell(project_name: str, step: str, shell_cmd: str, *, timeout_s: Optional[int] = None) -> RunResult:
     settings = get_settings()
     timeout = timeout_s or settings.default_run_timeout_s
 
     run = create_run(
+        project_name=project_name,
         step=step,
         image=settings.bati_image,
         command=f"sh -lc {shell_cmd}",
@@ -107,14 +108,12 @@ def run_shell(step: str, shell_cmd: str, *, timeout_s: Optional[int] = None) -> 
     )
 
 
-def run_tbex_load(gt_filename: str, *, stdin_attempts: Optional[Sequence[str]] = None) -> RunResult:
+def run_tbex_load(project_name: str, gt_filename: str, *, stdin_attempts: Optional[Sequence[str]] = None) -> RunResult:
     settings = get_settings()
     timeout = settings.tbex_timeout_s
 
     if "/" in gt_filename or "\\" in gt_filename or not gt_filename.endswith(".gt"):
         raise ValueError("Invalid project filename")
-
-    project_name = gt_filename[:-3]
 
     if stdin_attempts is None:
         stdin_attempts = (
@@ -123,6 +122,7 @@ def run_tbex_load(gt_filename: str, *, stdin_attempts: Optional[Sequence[str]] =
         )
 
     run = create_run(
+        project_name=project_name,
         step="tbex_load",
         image=settings.bati_image,
         command="tbex",

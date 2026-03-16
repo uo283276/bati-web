@@ -15,22 +15,17 @@
 
     <label>
       Results folder (relative to workspace)
-      <input name="results_path" value="results/" required style="width:100%;" />
-    </label>
-
-    <label>
-      Template sequence file (relative path, e.g. seqs/contig.seq)
-      <input name="template_seq_file" placeholder="seqs/contig.seq" style="width:100%;" />
+      <input name="results_path" value="" placeholder="<project_name>/results/" style="width:100%;" />
     </label>
 
     <label>
       Path to tblastn files (relative)
-      <input name="tbn_path" value="tbn/" required style="width:100%;" />
+      <input name="tbn_path" value="" placeholder="<project_name>/tbn/" style="width:100%;" />
     </label>
 
     <label>
       Path to known protein sequences (relative)
-      <input name="prots_path" value="prots/" required style="width:100%;" />
+      <input name="prots_path" value="" placeholder="<project_name>/prots/" style="width:100%;" />
     </label>
 
     <label>
@@ -43,7 +38,7 @@
 
       <label>
         Path to known nucleotide sequences (relative)
-        <input name="nucs_path" value="seqs/" style="width:100%;" />
+        <input name="nucs_path" value="" placeholder="Optional external path" style="width:100%;" />
       </label>
 
       <label>
@@ -53,9 +48,13 @@
     </fieldset>
 
     <label>
-      DB path (relative; default matches your example)
-      <input name="dbpath" value="contig.seq" required style="width:100%;" />
+      DB path (relative to workspace)
+      <input name="dbpath" value="shared/ref_genome/contig.seq" required style="width:100%;" />
     </label>
+
+    <p style="margin:0; color:#555;">
+      Leave project-specific paths empty to use the default layout: <code>&lt;project_name&gt;/prots/</code>, <code>&lt;project_name&gt;/tbn/</code> and <code>&lt;project_name&gt;/results/</code>.
+    </p>
 
     <button type="submit">Create .gt</button>
   </form>

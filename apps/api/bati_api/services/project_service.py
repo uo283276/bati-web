@@ -34,7 +34,6 @@ from .workspace_service import ensure_workspace_structure
 class ProjectCreateInput:
     project_name: str
     results_path: str
-    template_seq_file: str
     tbn_path: str
     prots_path: str
     aa_ext: str
@@ -67,6 +66,12 @@ def create_gt_project(data: ProjectCreateInput) -> str:
     gt_path = os.path.join(paths.projects, f"{name}.gt")
     if os.path.exists(gt_path):
         raise FileExistsError(f"Project {name} already exists.")
+    
+    project_dir = os.path.join(paths.root, name)
+    os.makedirs(project_dir, exist_ok=True)
+
+    for subdir in ["prots", "tbn", "results", "runs"]:
+        os.makedirs(os.path.join(project_dir, subdir), exist_ok=True)
 
     gt_lines = [
         f"ppath={data.prots_path}",
@@ -85,8 +90,7 @@ def create_gt_project(data: ProjectCreateInput) -> str:
     meta_path = os.path.join(paths.projects, f"{name}.json")
     meta = {
         "project_name": name,
-        "results_path": data.results_path,
-        "template_seq_file": data.template_seq_file,
+        "results_path": data.results_path
     }
     with open(meta_path, "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)

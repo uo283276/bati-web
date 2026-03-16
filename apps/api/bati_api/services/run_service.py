@@ -45,6 +45,7 @@ def _now_iso() -> str:
 
 def create_run(
     *,
+    project_name: str,
     step: str,
     image: str,
     command: str,
@@ -54,7 +55,10 @@ def create_run(
     paths = ensure_workspace_structure()
 
     run_id = str(uuid.uuid4())[:8]
-    run_dir = os.path.join(paths.runs, run_id)
+    project_runs_dir = os.path.join(paths.root, project_name, "runs")
+    os.makedirs(project_runs_dir, exist_ok=True)
+
+    run_dir = os.path.join(project_runs_dir, run_id)
     os.makedirs(run_dir, exist_ok=True)
 
     stdout_path = os.path.join(run_dir, "stdout.log")
@@ -103,9 +107,9 @@ def write_text(path: str, content: str) -> None:
         f.write(content)
 
 
-def read_run_logs(run_id: str) -> dict[str, str]:
+def read_run_logs(project_name: str, run_id: str) -> dict[str, str]:
     paths = ensure_workspace_structure()
-    run_dir = os.path.join(paths.runs, run_id)
+    run_dir = os.path.join(paths.root, project_name, "runs", run_id)
 
     if not os.path.isdir(run_dir):
         return {"meta": "", "stdout": "", "stderr": ""}

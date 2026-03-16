@@ -11,7 +11,7 @@ It keeps application startup separate from business logic and service modules.
 """
 
 from fastapi import FastAPI
-from .routes import router
+from .routes.routes import router
 
 app = FastAPI(title="BATI Web MVP")
 app.include_router(router)
