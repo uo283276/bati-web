@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from .workspace_service import ensure_workspace_structure
+from .gt_service import get_tbn_dir
 
 
 @dataclass(frozen=True)
@@ -55,7 +56,10 @@ def create_run(
     paths = ensure_workspace_structure()
 
     run_id = str(uuid.uuid4())[:8]
-    project_runs_dir = os.path.join(paths.root, project_name, "runs")
+    tbn_dir = get_tbn_dir(project_name)
+    project_root = os.path.dirname(tbn_dir)
+
+    project_runs_dir = os.path.join(project_root, "runs")
     os.makedirs(project_runs_dir, exist_ok=True)
 
     run_dir = os.path.join(project_runs_dir, run_id)
@@ -108,8 +112,9 @@ def write_text(path: str, content: str) -> None:
 
 
 def read_run_logs(project_name: str, run_id: str) -> dict[str, str]:
-    paths = ensure_workspace_structure()
-    run_dir = os.path.join(paths.root, project_name, "runs", run_id)
+    tbn_dir = get_tbn_dir(project_name)
+    project_root = os.path.dirname(tbn_dir)
+    run_dir = os.path.join(project_root, "runs", run_id)
 
     if not os.path.isdir(run_dir):
         return {"meta": "", "stdout": "", "stderr": ""}

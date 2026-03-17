@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+
+{% block title %}BSniffer viewer - {{ project_name }}{% endblock %}
+
+{% block content %}
+<div class="h-[calc(100vh-9rem)] rounded-2xl border border-line bg-panel shadow-soft overflow-hidden">
+  <div class="grid h-full grid-cols-12">
+    <aside class="col-span-3 border-r border-line bg-slate-50">
+      <div class="border-b border-line px-4 py-4">
+        <h2 class="text-base font-semibold">{{ project_name }}</h2>
+        <p class="mt-1 text-sm text-muted">TBEX / BSniffer viewer</p>
+      </div>
+
+      <div class="h-[calc(100%-73px)] overflow-y-auto p-3">
+        <div class="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">
+          Contigs
+        </div>
+
+        {% if contigs %}
+          <div class="space-y-1">
+            {% for contig in contigs %}
+              <a
+                href="/projects/{{ project_name }}/viewer/{{ contig }}"
+                class="block rounded-lg px-3 py-2 text-sm {% if contig == selected %}bg-accentSoft text-blue-900 font-medium{% else %}hover:bg-slate-100{% endif %}"
+              >
+                {{ contig }}
+              </a>
+            {% endfor %}
+          </div>
+        {% else %}
+          <p class="text-sm text-muted">No .tbn files found.</p>
+        {% endif %}
+      </div>
+    </aside>
+
+    <section class="col-span-9 flex flex-col">
+      <div class="border-b border-line px-5 py-4 flex items-center justify-between gap-4">
+        <div>
+          <h3 class="text-base font-semibold">{{ selected if selected else "No contig selected" }}</h3>
+          <p class="mt-1 text-sm text-muted">
+            Raw TBLASTN output. This is the first step before building an interactive BSniffer-like browser.
+          </p>
+        </div>
+        <a href="/" class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50">
+          Back
+        </a>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-5 bg-white">
+        {% if content %}
+          <pre class="whitespace-pre-wrap break-words rounded-xl bg-slate-950 text-slate-100 p-4 text-[13px] leading-6 overflow-x-auto">{{ content }}</pre>
+        {% else %}
+          <div class="text-sm text-muted">No content available.</div>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

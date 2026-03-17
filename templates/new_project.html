@@ -1,66 +1,109 @@
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <title>New BATI project</title>
-</head>
-<body style="font-family: system-ui; padding: 16px;">
-  <h1>Create new BATI project</h1>
+{% extends "base.html" %}
 
-  <form action="/projects/new" method="post" style="display:grid; gap:12px; max-width: 720px;">
-    <label>
-      Project name
-      <input name="project_name" required placeholder="e.g. test" style="width:100%;" />
-    </label>
+{% block title %}BATI Web - New project{% endblock %}
 
-    <label>
-      Results folder (relative to workspace)
-      <input name="results_path" value="" placeholder="<project_name>/results/" style="width:100%;" />
-    </label>
-
-    <label>
-      Path to tblastn files (relative)
-      <input name="tbn_path" value="" placeholder="<project_name>/tbn/" style="width:100%;" />
-    </label>
-
-    <label>
-      Path to known protein sequences (relative)
-      <input name="prots_path" value="" placeholder="<project_name>/prots/" style="width:100%;" />
-    </label>
-
-    <label>
-      Protein extension
-      <input name="aa_ext" value="aa" required style="width:100%;" />
-    </label>
-
-    <fieldset style="padding: 12px;">
-      <legend>Optional nucleotide sequences</legend>
-
-      <label>
-        Path to known nucleotide sequences (relative)
-        <input name="nucs_path" value="" placeholder="Optional external path" style="width:100%;" />
-      </label>
-
-      <label>
-        Nucleotide extension
-        <input name="nt_ext" value="seq" style="width:100%;" />
-      </label>
-    </fieldset>
-
-    <label>
-      DB path (relative to workspace)
-      <input name="dbpath" value="shared/ref_genome/contig.seq" required style="width:100%;" />
-    </label>
-
-    <p style="margin:0; color:#555;">
-      Leave project-specific paths empty to use the default layout: <code>&lt;project_name&gt;/prots/</code>, <code>&lt;project_name&gt;/tbn/</code> and <code>&lt;project_name&gt;/results/</code>.
+{% block content %}
+<div class="max-w-3xl">
+  <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
+    <h2 class="text-lg font-semibold">Create new BATI project</h2>
+    <p class="mt-1 text-sm text-muted">
+      The application will create the <code>.gt</code> file only. Paths must be valid and
+      point to folders/files that already exist.
     </p>
 
-    <button type="submit">Create .gt</button>
-  </form>
+    <form action="/projects/new" method="post" class="mt-6 space-y-5">
+      <div>
+        <label class="mb-2 block text-sm font-medium">Project name</label>
+        <input
+          name="project_name"
+          required
+          placeholder="e.g. proteasas"
+          class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+        />
+      </div>
 
-  <p style="margin-top:16px;">
-    <a href="/">← Back</a>
-  </p>
-</body>
-</html>
+      <div>
+        <label class="mb-2 block text-sm font-medium">Results folder (relative to workspace)</label>
+        <input
+          name="results_path"
+          placeholder="<project_name>/results/"
+          class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+        />
+      </div>
+
+      <div>
+        <label class="mb-2 block text-sm font-medium">Path to tblastn files (relative)</label>
+        <input
+          name="tbn_path"
+          placeholder="<project_name>/tbn/"
+          class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+        />
+      </div>
+
+      <div>
+        <label class="mb-2 block text-sm font-medium">Path to known protein sequences (relative)</label>
+        <input
+          name="prots_path"
+          placeholder="<project_name>/prots/"
+          class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+        />
+      </div>
+
+      <div class="grid gap-5 md:grid-cols-2">
+        <div>
+          <label class="mb-2 block text-sm font-medium">Protein extension</label>
+          <input
+            name="aa_ext"
+            value="aa"
+            class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+          />
+        </div>
+
+        <div>
+          <label class="mb-2 block text-sm font-medium">Nucleotide extension</label>
+          <input
+            name="nt_ext"
+            value="seq"
+            class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+          />
+        </div>
+      </div>
+
+      <div>
+        <label class="mb-2 block text-sm font-medium">Path to known nucleotide sequences (optional)</label>
+        <input
+          name="nucs_path"
+          placeholder="Optional external path"
+          class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+        />
+      </div>
+
+      <div>
+        <label class="mb-2 block text-sm font-medium">DB path (relative to workspace)</label>
+        <input
+          name="dbpath"
+          value="shared/ref_genome/contig.seq"
+          required
+          class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+        />
+      </div>
+
+      <div class="rounded-xl bg-slate-50 p-4 text-sm text-muted">
+        Leave nothing to “implicit defaults”: this app assumes the user knows where the
+        real resources live and writes those paths into the <code>.gt</code>.
+      </div>
+
+      <div class="flex items-center gap-3">
+        <button
+          type="submit"
+          class="inline-flex items-center rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+        >
+          Create .gt
+        </button>
+
+        <a href="/" class="text-sm text-muted hover:text-slate-900">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

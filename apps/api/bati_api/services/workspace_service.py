@@ -33,11 +33,6 @@ from ..settings import get_settings
 class WorkspacePaths:
     root: str
     projects: str
-    seqs: str
-    prots: str
-    tbn: str
-    results: str
-    runs: str
 
 
 def get_workspace_paths() -> WorkspacePaths:
@@ -47,24 +42,11 @@ def get_workspace_paths() -> WorkspacePaths:
     return WorkspacePaths(
         root=root,
         projects=os.path.join(root, "projects"),
-        seqs=os.path.join(root, "seqs"),
-        prots=os.path.join(root, "prots"),
-        tbn=os.path.join(root, "tbn"),
-        results=os.path.join(root, "results"),
-        runs=os.path.join(root, "runs"),
     )
 
 
 def ensure_workspace_structure() -> WorkspacePaths:
     paths = get_workspace_paths()
-    for path in [
-        paths.root,
-        paths.projects,
-        paths.seqs,
-        paths.prots,
-        paths.tbn,
-        paths.results,
-        paths.runs,
-    ]:
-        os.makedirs(path, exist_ok=True)
+    os.makedirs(paths.root, exist_ok=True)
+    os.makedirs(paths.projects, exist_ok=True)
     return paths

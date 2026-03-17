@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}BATI Web{% endblock %}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            appbg: "#f8fafc",
+            panel: "#ffffff",
+            line: "#e5e7eb",
+            muted: "#64748b",
+            accent: "#2563eb",
+            accentSoft: "#dbeafe",
+          },
+          boxShadow: {
+            soft: "0 1px 2px 0 rgb(0 0 0 / 0.04), 0 1px 3px 0 rgb(0 0 0 / 0.08)"
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="min-h-screen bg-appbg text-slate-900">
+  <div class="min-h-screen flex flex-col">
+    <header class="border-b border-line bg-white">
+      <div class="mx-auto max-w-7xl px-6 py-4 flex items-center justify-between">
+        <div>
+          <h1 class="text-xl font-semibold tracking-tight">BATI Web</h1>
+          <p class="text-sm text-muted">Genome annotation workflow</p>
+        </div>
+        <nav class="flex items-center gap-3 text-sm">
+          <a href="/" class="rounded-md px-3 py-2 hover:bg-slate-100">Home</a>
+          <a href="/projects/new" class="rounded-md px-3 py-2 hover:bg-slate-100">New project</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="flex-1 mx-auto w-full max-w-7xl px-6 py-6">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</body>
+</html>

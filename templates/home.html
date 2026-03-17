@@ -1,38 +1,100 @@
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <title>BATI Web</title>
-</head>
-<body style="font-family: system-ui; padding: 16px;">
-  <h1>BATI Web</h1>
+{% extends "base.html" %}
 
-  <p>
-    <a href="/projects/new">Create new project (.gt)</a>
-  </p>
+{% block title %}BATI Web - Home{% endblock %}
 
-  <h2>Projects (.gt)</h2>
-  <ul>
-  {% for p in projects %}
-    <li>
-      {{ p }}
-      <form action="/projects/{{ p }}/tbex-load" method="post" style="display:inline;">
-        <button type="submit">TBEX load</button>
-      </form>
-    </li>
-  {% endfor %}
-  </ul>
+{% block content %}
+<div class="space-y-6">
+  <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
+    <div class="flex items-start justify-between gap-4">
+      <div>
+        <h2 class="text-lg font-semibold">Projects</h2>
+        <p class="mt-1 text-sm text-muted">
+          Load TBEX, inspect runs, and open the BSniffer-style viewer.
+        </p>
+      </div>
+      <a
+        href="/projects/new"
+        class="inline-flex items-center rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+      >
+        Create project
+      </a>
+    </div>
+  </div>
 
-  <hr />
+  <div class="rounded-2xl border border-line bg-panel shadow-soft overflow-hidden">
+    <div class="border-b border-line px-6 py-4">
+      <h3 class="text-base font-semibold">Available projects</h3>
+    </div>
 
-  <h2>Docker test</h2>
-  <form action="/docker-test" method="post">
-    <button type="submit">Run Docker test</button>
-  </form>
+    {% if projects %}
+      <div class="divide-y divide-line">
+        {% for p in projects %}
+          <div class="px-6 py-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <div>
+              <div class="font-medium">{{ p }}</div>
+              <div class="text-sm text-muted">Project file under <code>workspace/projects/</code></div>
+            </div>
 
-  <h2>BATI test</h2>
-  <form action="/bati-test" method="post">
-    <button type="submit">Run BATI smoke test</button>
-  </form>
-</body>
-</html>
+            <div class="flex flex-wrap items-center gap-2">
+              <form action="/projects/{{ p }}/tbex-load" method="post" class="inline">
+                <button
+                  type="submit"
+                  class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50"
+                >
+                  TBEX load
+                </button>
+              </form>
+
+              <a
+                href="/projects/{{ p[:-3] }}/viewer"
+                class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50"
+              >
+                View BSniffer
+              </a>
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="px-6 py-8 text-sm text-muted">
+        No projects found.
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="grid gap-6 lg:grid-cols-2">
+    <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
+      <h3 class="text-base font-semibold">System checks</h3>
+      <p class="mt-1 text-sm text-muted">Useful while developing the backend.</p>
+
+      <div class="mt-4 flex flex-wrap gap-2">
+        <form action="/docker-test" method="post" class="inline">
+          <button
+            type="submit"
+            class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50"
+          >
+            Docker test
+          </button>
+        </form>
+
+        <form action="/bati-test" method="post" class="inline">
+          <button
+            type="submit"
+            class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50"
+          >
+            BATI test
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
+      <h3 class="text-base font-semibold">Design note</h3>
+      <p class="mt-1 text-sm text-muted">
+        The UI is still minimal. The next step is turning the BSniffer viewer into
+        a proper interactive alignment browser instead of plain text.
+      </p>
+    </div>
+  </div>
+</div>
+{% endblock %}

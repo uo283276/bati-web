@@ -30,6 +30,10 @@ from ..adapters.docker_runner import run_docker
 from ..services.project_service import ProjectCreateInput, create_gt_project, list_gt_projects
 from ..services.run_service import read_run_logs
 from ..services.workspace_service import ensure_workspace_structure
+from ..services.gt_service import get_tbn_dir
+
+import os
+
 
 templates = Jinja2Templates(directory="templates")
 router = APIRouter()
@@ -130,4 +134,111 @@ def tbex_load(gt_filename: str):
 
     return PlainTextResponse(
         f"TBEX load done (run_id={r.run_id}).\nSee /projects/{project_name}/runs/{r.run_id} for logs.\n\n{r.stdout}"
+    )
+
+@router.get("/projects/{project_name}/contigs", response_class=PlainTextResponse)
+def list_project_contigs(project_name: str):
+    try:
+        tbn_dir = get_tbn_dir(project_name)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Project file not found: {project_name}.gt")
+    except KeyError:
+        raise HTTPException(status_code=400, detail="Project .gt does not define 'tbnpath'")
+
+    if not os.path.isdir(tbn_dir):
+        raise HTTPException(status_code=404, detail=f"TBN directory not found for project '{project_name}'")
+
+    contigs = sorted([f for f in os.listdir(tbn_dir) if f.endswith(".tbn")])
+
+    if not contigs:
+        return PlainTextResponse("No .tbn files found.")
+
+    return PlainTextResponse("\n".join(contigs))
+
+
+@router.get("/projects/{project_name}/tbn/{tbn_filename}", response_class=PlainTextResponse)
+def view_tbn_file(project_name: str, tbn_filename: str):
+    if "/" in tbn_filename or "\\" in tbn_filename or not tbn_filename.endswith(".tbn"):
+        raise HTTPException(status_code=400, detail="Invalid TBN filename")
+
+    try:
+        tbn_dir = get_tbn_dir(project_name)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Project file not found: {project_name}.gt")
+    except KeyError:
+        raise HTTPException(status_code=400, detail="Project .gt does not define 'tbnpath'")
+
+    tbn_path = os.path.join(tbn_dir, tbn_filename)
+
+    if not os.path.exists(tbn_path):
+        raise HTTPException(status_code=404, detail="TBN file not found")
+
+    with open(tbn_path, "r", encoding="utf-8", errors="replace") as f:
+        content = f.read()
+
+    return PlainTextResponse(content)
+
+@router.get("/projects/{project_name}/viewer", response_class=HTMLResponse)
+def project_viewer(request: Request, project_name: str):
+    try:
+        tbn_dir = get_tbn_dir(project_name)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Project file not found: {project_name}.gt")
+    except KeyError:
+        raise HTTPException(status_code=400, detail="Project .gt does not define 'tbnpath'")
+
+    if not os.path.isdir(tbn_dir):
+        raise HTTPException(status_code=404, detail=f"TBN directory not found for project '{project_name}'")
+
+    contigs = sorted([f for f in os.listdir(tbn_dir) if f.endswith(".tbn")])
+
+    selected = contigs[0] if contigs else None
+    content = ""
+
+    if selected:
+        tbn_path = os.path.join(tbn_dir, selected)
+        with open(tbn_path, "r", encoding="utf-8", errors="replace") as f:
+            content = f.read()
+
+    return templates.TemplateResponse(
+        "viewer.html",
+        {
+            "request": request,
+            "project_name": project_name,
+            "contigs": contigs,
+            "selected": selected,
+            "content": content,
+        },
+    )
+
+@router.get("/projects/{project_name}/viewer/{tbn_filename}", response_class=HTMLResponse)
+def project_viewer_contig(request: Request, project_name: str, tbn_filename: str):
+    if "/" in tbn_filename or "\\" in tbn_filename or not tbn_filename.endswith(".tbn"):
+        raise HTTPException(status_code=400, detail="Invalid TBN filename")
+
+    try:
+        tbn_dir = get_tbn_dir(project_name)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Project file not found: {project_name}.gt")
+    except KeyError:
+        raise HTTPException(status_code=400, detail="Project .gt does not define 'tbnpath'")
+
+    contigs = sorted([f for f in os.listdir(tbn_dir) if f.endswith(".tbn")])
+
+    tbn_path = os.path.join(tbn_dir, tbn_filename)
+    if not os.path.exists(tbn_path):
+        raise HTTPException(status_code=404, detail="TBN file not found")
+
+    with open(tbn_path, "r", encoding="utf-8", errors="replace") as f:
+        content = f.read()
+
+    return templates.TemplateResponse(
+        "viewer.html",
+        {
+            "request": request,
+            "project_name": project_name,
+            "contigs": contigs,
+            "selected": tbn_filename,
+            "content": content,
+        },
     )

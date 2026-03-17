@@ -67,12 +67,6 @@ def create_gt_project(data: ProjectCreateInput) -> str:
     if os.path.exists(gt_path):
         raise FileExistsError(f"Project {name} already exists.")
     
-    project_dir = os.path.join(paths.root, name)
-    os.makedirs(project_dir, exist_ok=True)
-
-    for subdir in ["prots", "tbn", "results", "runs"]:
-        os.makedirs(os.path.join(project_dir, subdir), exist_ok=True)
-
     gt_lines = [
         f"ppath={data.prots_path}",
         f"nt_ext={data.nt_ext}",
@@ -86,7 +80,8 @@ def create_gt_project(data: ProjectCreateInput) -> str:
     with open(gt_path, "w", encoding="utf-8") as f:
         f.write("\n".join(gt_lines) + "\n")
 
-    # App-specific metadata. This is NOT BATI-native, but useful for the web app.
+    # App-specific metadata. This does not create project folders or normalize paths;
+    # it only stores minimal metadata for the web application.
     meta_path = os.path.join(paths.projects, f"{name}.json")
     meta = {
         "project_name": name,
