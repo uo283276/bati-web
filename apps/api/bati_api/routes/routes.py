@@ -134,6 +134,7 @@ def _parse_bsniffer_stdout(stdout: str) -> dict[str, str | int | None]:
     contig_match = re.findall(r"Contig:\s*([^\n]+)", stdout)
     combination_match = re.findall(r"Combination:\s*(\d+)", stdout)
     score_match = re.findall(r"Raw score:\s*([^\n]+)", stdout)
+    combo_hits_match = re.findall(r"Raw score:\s*[^\n]+\n([0-9,\s]+)", stdout)
 
     if not gene_match:
         return {
@@ -142,6 +143,7 @@ def _parse_bsniffer_stdout(stdout: str) -> dict[str, str | int | None]:
             "contig": None,
             "combination": None,
             "raw_score": None,
+            "combination_hits": None,
         }
 
     return {
@@ -150,8 +152,8 @@ def _parse_bsniffer_stdout(stdout: str) -> dict[str, str | int | None]:
         "contig": contig_match[-1].strip() if contig_match else None,
         "combination": int(combination_match[-1]) if combination_match else None,
         "raw_score": score_match[-1].strip() if score_match else None,
+        "combination_hits": combo_hits_match[-1].strip() if combo_hits_match else None,
     }
-
 
 def _get_bsniffer_gene_tbn_path(project_name: str, gene_name: str) -> str:
     gt = read_gt(project_name)
@@ -446,6 +448,7 @@ def bsniffer_view(request: Request, project_name: str, session_id: str):
             "contig_name": state["contig"],
             "combination": state["combination"],
             "raw_score": state["raw_score"],
+            "combination_hits": state["combination_hits"],
             "tbn_content": tbn_content,
         },
     )
@@ -456,13 +459,13 @@ def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str =
     project_name = _project_name_from_gt_filename(gt_filename)
 
     action_map = {
-        "accept_combination": "1\n",
-        "previous_combination": "2\n",
-        "next_combination": "3\n",
-        "previous_contig": "4\n",
-        "next_contig": "5\n",
-        "mark_used_hits": "7\n",
-        "pass_gene": "8\ny\n",
+        "accept_combination": "1",
+        "previous_combination": "2",
+        "next_combination": "3",
+        "previous_contig": "4",
+        "next_contig": "5",
+        "mark_used_hits": "7",
+        "pass_gene": "pass_gene",
     }
 
     action_input = action_map.get(action)

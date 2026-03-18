@@ -51,6 +51,11 @@
       <div class="mt-1 text-sm font-medium">{{ raw_score }}</div>
     </div>
 
+    <div class="rounded-2xl border border-line bg-panel shadow-soft p-4 transition-shadow hover:shadow-md sm:col-span-2 xl:col-span-4">
+      <div class="text-xs uppercase tracking-wide text-muted">Combination hits</div>
+      <div class="mt-1 text-sm font-medium">{{ combination_hits or "-" }}</div>
+    </div>
+
   </div>
 
   <div class="rounded-2xl border border-line bg-panel shadow-soft overflow-hidden">

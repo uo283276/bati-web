@@ -269,23 +269,52 @@ def get_bsniffer_session(session_id: str) -> BSnifferSession:
 
 def send_bsniffer_action(session_id: str, action_input: str, *, timeout_s: Optional[int] = None) -> str:
     settings = get_settings()
-    timeout = timeout_s or settings.default_run_timeout_s
+    timeout = timeout_s or max(settings.default_run_timeout_s, 20)
 
     session = get_bsniffer_session(session_id)
     process = session.process
     process.timeout = timeout
 
     try:
-        if action_input == "8\ny\n":
+        if action_input == "pass_gene":
             process.sendline("8")
-            process.expect([r"sure", r"Sure", r"Are you sure"], timeout=timeout)
+
+            process.expect(
+                [
+                    r".*\?.*",
+                    r".*\[y/n\].*",
+                    r".*\(y/n\).*",
+                    r".*yes/no.*",
+                    r".*Y/N.*",
+                ],
+                timeout=timeout,
+            )
             _append_pexpect_output(session)
 
             process.sendline("y")
             process.expect(r"Please type option number", timeout=timeout)
             _append_pexpect_output(session)
+
+        elif action_input == "1":
+            process.sendline("1")
+
+            idx = process.expect(
+                [
+                    r"Next sequence\?\s*\[y/n\]",
+                    r"Next sequence\?\s*\(y/n\)",
+                    r"Please type option number",
+                ],
+                timeout=timeout,
+            )
+            _append_pexpect_output(session)
+
+            if idx in (0, 1):
+                process.sendline("y")
+                process.expect(r"Please type option number", timeout=timeout)
+                _append_pexpect_output(session)
+
         else:
-            process.sendline(action_input.strip())
+            process.sendline(action_input)
             process.expect(r"Please type option number", timeout=timeout)
             _append_pexpect_output(session)
 
@@ -304,7 +333,8 @@ def stop_bsniffer_session(session_id: str) -> None:
         return
 
     try:
-        session.process.sendline("9")
+        if session.process.isalive():
+            session.process.sendline("9")
     except Exception:
         pass
 

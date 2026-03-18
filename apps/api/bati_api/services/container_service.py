@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import hashlib
 
 from ..settings import get_settings
 from .workspace_service import ensure_workspace_structure
@@ -18,8 +19,8 @@ from .workspace_service import ensure_workspace_structure
 
 def get_bati_container_name() -> str:
     workspace = os.path.abspath(get_settings().workspace_dir)
-    safe_suffix = abs(hash(workspace)) % 10_000_000
-    return f"bati-web-session-{safe_suffix}"
+    digest = hashlib.sha1(workspace.encode("utf-8")).hexdigest()[:10]
+    return f"bati-web-session-{digest}"
 
 
 def _run_docker_cmd(args: list[str], *, timeout_s: int = 30) -> subprocess.CompletedProcess:
