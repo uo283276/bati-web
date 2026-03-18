@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block title %}BSniffer loading - {{ project_name }}{% endblock %}
+
+{% block content %}
+<div class="max-w-3xl space-y-6">
+  <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
+    <h2 class="text-lg font-semibold">BSniffer is loading</h2>
+    <p class="mt-2 text-sm text-muted">
+      The live BSniffer session has started, but the interactive state is not ready yet.
+      This page will refresh automatically.
+    </p>
+
+    <div class="mt-4 flex items-center gap-3">
+      <a href="/projects/{{ project_name }}/bsniffer/view?session_id={{ session_id }}"
+         class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50">
+        Refresh now
+      </a>
+
+      <form action="/projects/{{ project_name }}.gt/bsniffer/close" method="post" class="inline">
+        <input type="hidden" name="session_id" value="{{ session_id }}">
+        <button type="submit"
+                class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50">
+          Close session
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <div class="rounded-2xl border border-line bg-panel shadow-soft overflow-hidden">
+    <div class="border-b border-line px-5 py-4 bg-white">
+      <h3 class="text-base font-semibold">BSniffer output preview</h3>
+      <p class="mt-1 text-sm text-muted">Last captured stdout/stderr.</p>
+    </div>
+
+    <div class="max-h-[60vh] overflow-y-auto bg-white p-5">
+      <pre class="overflow-auto whitespace-pre-wrap break-words rounded-xl bg-slate-950 p-4 text-[13px] leading-6 text-slate-100">{{ stdout_preview }}</pre>
+    </div>
+  </div>
+</div>
+
+{% endblock %}

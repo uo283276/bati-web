@@ -8,7 +8,7 @@ def read_gt(project_name: str) -> dict[str, str]:
     gt_path = os.path.join(
         settings.workspace_dir,
         "projects",
-        f"{project_name}.gt",
+        f"{project_name}.gt"
     )
 
     if not os.path.exists(gt_path):
@@ -21,9 +21,8 @@ def read_gt(project_name: str) -> dict[str, str]:
             line = raw_line.strip()
             if not line or "=" not in line:
                 continue
-
-            key, value = line.split("=", 1)
-            data[key.strip()] = value.strip()
+            k, v = line.split("=", 1)
+            data[k.strip()] = v.strip()
 
     return data
 
@@ -50,3 +49,8 @@ def get_prots_dir(project_name: str) -> str:
 def get_db_path(project_name: str) -> str:
     gt = read_gt(project_name)
     return _resolve_from_workspace(gt["dbpath"])
+
+
+def get_basepath_dir(project_name: str) -> str:
+    gt = read_gt(project_name)
+    return _resolve_from_workspace(gt["basepath"])

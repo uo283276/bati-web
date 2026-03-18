@@ -45,12 +45,14 @@
                 </button>
               </form>
 
-              <a
-                href="/projects/{{ p[:-3] }}/viewer"
+              <form action="/projects/{{ p }}/bsniffer-load" method="post" class="inline">
+              <button
+                type="submit"
                 class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50"
               >
-                View BSniffer
-              </a>
+                BSniffer load
+              </button>
+            </form>
             </div>
           </div>
         {% endfor %}

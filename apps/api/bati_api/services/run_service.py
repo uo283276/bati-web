@@ -53,9 +53,10 @@ def create_run(
     project_ref: str | None = None,
     timeout_s: int | None = None,
 ) -> RunInfo:
-    paths = ensure_workspace_structure()
+    ensure_workspace_structure()
 
     run_id = str(uuid.uuid4())[:8]
+
     tbn_dir = get_tbn_dir(project_name)
     project_root = os.path.dirname(tbn_dir)
 

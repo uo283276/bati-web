@@ -74,7 +74,7 @@ def create_gt_project(data: ProjectCreateInput) -> str:
         f"aa_ext={data.aa_ext}",
         f"npath={data.nucs_path}",
         f"dbpath={data.dbpath}",
-        "basepath=./",
+        f"basepath={data.results_path}",
     ]
 
     with open(gt_path, "w", encoding="utf-8") as f:

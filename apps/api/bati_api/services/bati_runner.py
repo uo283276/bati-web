@@ -16,6 +16,7 @@ Responsibilities
 - build Docker commands for BATI execution
 - run non-interactive shell commands inside the BATI container
 - automate the minimal stdin interaction required for TBEX project loading
+- automate the minimal stdin interaction required for BSniffer project loading
 
 Non-responsibilities
 --------------------
@@ -26,13 +27,18 @@ Non-responsibilities
 
 from __future__ import annotations
 
+import os
+import select
 import subprocess
-from dataclasses import dataclass
+import time
+import uuid
+from dataclasses import dataclass, field
 from typing import Optional, Sequence
+import pexpect
 
-from .run_service import RunInfo, create_run, finish_run, write_text
 from ..settings import get_settings
-from .workspace_service import ensure_workspace_structure
+from .container_service import ensure_bati_container
+from .run_service import RunInfo, create_run, finish_run, write_text
 
 
 @dataclass(frozen=True)
@@ -45,22 +51,25 @@ class RunResult:
     run_dir: str
 
 
-def _docker_base_cmd() -> list[str]:
-    settings = get_settings()
-    paths = ensure_workspace_structure()
+@dataclass
+class BSnifferSession:
+    session_id: str
+    project_name: str
+    gt_filename: str
+    process: pexpect.spawn
+    transcript: str = ""
+    created_at: float = field(default_factory=time.time)
+    last_activity_at: float = field(default_factory=time.time)
 
-    cmd = ["docker", "run", "--rm", "-i"]
 
-    if settings.docker_platform:
-        cmd.extend(["--platform", settings.docker_platform])
+_BSNIFFER_SESSIONS: dict[str, BSnifferSession] = {}
 
-    cmd.extend([
-        "-v", f"{paths.root}:/home/test",
-        "-w", "/home/test",
-        settings.bati_image,
-    ])
-    return cmd
 
+def _docker_exec_base_cmd() -> list[str]:
+    container_name = ensure_bati_container()
+    return ["docker", "exec", "-i", "-w", "/home/test", container_name]
+
+ 
 
 def _finalize_run(run: RunInfo, *, rc: int, stdout: str, stderr: str) -> RunResult:
     write_text(run.stdout_path, stdout)
@@ -76,6 +85,47 @@ def _finalize_run(run: RunInfo, *, rc: int, stdout: str, stderr: str) -> RunResu
         run_dir=run.run_dir,
     )
 
+def _docker_exec_interactive_cmd() -> str:
+    container_name = ensure_bati_container()
+    return f"docker exec -it -w /home/test {container_name}"
+
+
+def _append_pexpect_output(session: BSnifferSession) -> None:
+    before = session.process.before
+    after = session.process.after
+
+    before_text = before if isinstance(before, str) else ""
+    after_text = after if isinstance(after, str) else ""
+
+    session.transcript += before_text + after_text
+    session.last_activity_at = time.time()
+
+
+def refresh_bsniffer_session_output(session_id: str, timeout_s: float = 0.5) -> str:
+    session = get_bsniffer_session(session_id)
+    session.process.timeout = timeout_s
+    try:
+        session.process.expect([r"Please type option number", pexpect.TIMEOUT], timeout=timeout_s)
+        _append_pexpect_output(session)
+    except pexpect.TIMEOUT:
+        pass
+    return session.transcript
+
+
+def cleanup_stale_bsniffer_sessions(max_idle_s: float = 1800.0) -> None:
+    now = time.time()
+    stale_ids: list[str] = []
+
+    for session_id, session in list(_BSNIFFER_SESSIONS.items()):
+        if not session.process.isalive():
+            stale_ids.append(session_id)
+            continue
+        if now - session.last_activity_at > max_idle_s:
+            stale_ids.append(session_id)
+
+    for session_id in stale_ids:
+        stop_bsniffer_session(session_id)
+
 
 def run_shell(project_name: str, step: str, shell_cmd: str, *, timeout_s: Optional[int] = None) -> RunResult:
     settings = get_settings()
@@ -89,7 +139,7 @@ def run_shell(project_name: str, step: str, shell_cmd: str, *, timeout_s: Option
         timeout_s=timeout,
     )
 
-    cmd = _docker_base_cmd() + ["sh", "-lc", shell_cmd]
+    cmd = _docker_exec_base_cmd() + ["sh", "-lc", shell_cmd]
 
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -130,7 +180,7 @@ def run_tbex_load(project_name: str, gt_filename: str, *, stdin_attempts: Option
         timeout_s=timeout,
     )
 
-    cmd = _docker_base_cmd() + ["tbex"]
+    cmd = _docker_exec_base_cmd() + ["tbex"]
 
     last_stdout, last_stderr, last_rc = "", "", 1
 
@@ -159,3 +209,106 @@ def run_tbex_load(project_name: str, gt_filename: str, *, stdin_attempts: Option
         stderr=result.stderr,
         run_dir=result.run_dir,
     )
+
+
+
+def start_bsniffer_session(project_name: str, gt_filename: str, *, timeout_s: Optional[int] = None) -> tuple[str, str]:
+    settings = get_settings()
+    timeout = timeout_s or settings.default_run_timeout_s
+
+    if "/" in gt_filename or "\\" in gt_filename or not gt_filename.endswith(".gt"):
+        raise ValueError("Invalid project filename")
+
+    cleanup_stale_bsniffer_sessions()
+
+    cmd = _docker_exec_interactive_cmd() + " bsniffer"
+    process = pexpect.spawn(
+        cmd,
+        encoding="utf-8",
+        timeout=timeout,
+    )
+
+    session_id = str(uuid.uuid4())[:8]
+    session = BSnifferSession(
+        session_id=session_id,
+        project_name=project_name,
+        gt_filename=gt_filename,
+        process=process,
+    )
+    _BSNIFFER_SESSIONS[session_id] = session
+    session.last_activity_at = time.time()
+
+    try:
+        process.expect(r"Please, choose an option:")
+        _append_pexpect_output(session)
+
+        process.sendline("2")
+        process.expect(r"Which project do you want to open\?")
+        _append_pexpect_output(session)
+
+        process.sendline(gt_filename)
+        process.expect(r"Please type option number")
+        _append_pexpect_output(session)
+
+    except pexpect.TIMEOUT as e:
+        raise RuntimeError(
+            "BSniffer did not reach the interactive prompt.\n\n"
+            f"Captured output:\n{session.transcript[-4000:]}"
+        ) from e
+
+    return session_id, session.transcript
+
+
+
+def get_bsniffer_session(session_id: str) -> BSnifferSession:
+    session = _BSNIFFER_SESSIONS.get(session_id)
+    if session is None:
+        raise KeyError(f"Unknown BSniffer session: {session_id}")
+    return session
+
+
+def send_bsniffer_action(session_id: str, action_input: str, *, timeout_s: Optional[int] = None) -> str:
+    settings = get_settings()
+    timeout = timeout_s or settings.default_run_timeout_s
+
+    session = get_bsniffer_session(session_id)
+    process = session.process
+    process.timeout = timeout
+
+    try:
+        if action_input == "8\ny\n":
+            process.sendline("8")
+            process.expect([r"sure", r"Sure", r"Are you sure"], timeout=timeout)
+            _append_pexpect_output(session)
+
+            process.sendline("y")
+            process.expect(r"Please type option number", timeout=timeout)
+            _append_pexpect_output(session)
+        else:
+            process.sendline(action_input.strip())
+            process.expect(r"Please type option number", timeout=timeout)
+            _append_pexpect_output(session)
+
+    except pexpect.TIMEOUT as e:
+        raise RuntimeError(
+            "BSniffer action did not return to the interactive prompt.\n\n"
+            f"Captured output:\n{session.transcript[-4000:]}"
+        ) from e
+
+    return session.transcript
+
+
+def stop_bsniffer_session(session_id: str) -> None:
+    session = _BSNIFFER_SESSIONS.pop(session_id, None)
+    if session is None:
+        return
+
+    try:
+        session.process.sendline("9")
+    except Exception:
+        pass
+
+    try:
+        session.process.close(force=True)
+    except Exception:
+        pass
