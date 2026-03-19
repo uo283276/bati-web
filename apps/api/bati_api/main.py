@@ -11,11 +11,23 @@ It keeps application startup separate from business logic and service modules.
 """
 
 from fastapi import FastAPI
-from .routes.routes import router
+from .routes import (
+    home_router,
+    projects_router,
+    tbex_router,
+    bsniffer_router,
+    runs_router,
+)
 from .services.container_service import remove_bati_container
 
 app = FastAPI(title="BATI Web MVP")
-app.include_router(router)
+
+app.include_router(home_router)
+app.include_router(projects_router)
+app.include_router(tbex_router)
+app.include_router(bsniffer_router)
+app.include_router(runs_router)
+
 
 @app.get("/health")
 def health():
@@ -29,3 +41,7 @@ def startup_cleanup() -> None:
         remove_bati_container()
     except Exception:
         pass
+
+
+
+

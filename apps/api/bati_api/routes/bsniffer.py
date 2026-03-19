@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+import os
+import re
+
+from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+from ..services.bati_runner import (
+    get_bsniffer_session,
+    refresh_bsniffer_session_output,
+    send_bsniffer_action,
+    start_bsniffer_session,
+    stop_bsniffer_session,
+)
+from ..services.gt_service import read_gt
+from ..settings import get_settings
+
+templates = Jinja2Templates(directory="templates")
+router = APIRouter()
+
+
+def _project_name_from_gt_filename(gt_filename: str) -> str:
+    if not gt_filename.endswith(".gt") or "/" in gt_filename or "\\" in gt_filename:
+        raise HTTPException(status_code=400, detail="Invalid project filename")
+    return gt_filename[:-3]
+
+
+def _read_text_file(path: str) -> str:
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def _parse_bsniffer_stdout(stdout: str) -> dict[str, str | int | None]:
+    gene_match = re.findall(r"\n([^\n]+)\nContig:", stdout)
+    contig_match = re.findall(r"Contig:\s*([^\n]+)", stdout)
+    combination_match = re.findall(r"Combination:\s*(\d+)", stdout)
+    score_match = re.findall(r"Raw score:\s*([^\n]+)", stdout)
+    combo_hits_match = re.findall(r"Raw score:\s*[^\n]+\n([0-9,\s]+)", stdout)
+
+    if not gene_match:
+        return {
+            "gene": None,
+            "gene_label": None,
+            "contig": None,
+            "combination": None,
+            "raw_score": None,
+            "combination_hits": None,
+        }
+
+    return {
+        "gene": gene_match[-1].strip(),
+        "gene_label": gene_match[-1].strip(),
+        "contig": contig_match[-1].strip() if contig_match else None,
+        "combination": int(combination_match[-1]) if combination_match else None,
+        "raw_score": score_match[-1].strip() if score_match else None,
+        "combination_hits": combo_hits_match[-1].strip() if combo_hits_match else None,
+    }
+
+
+def _get_bsniffer_gene_tbn_path(project_name: str, gene_name: str) -> str:
+    gt = read_gt(project_name)
+    basepath = gt.get("basepath")
+    if not basepath:
+        raise HTTPException(status_code=400, detail="Project .gt does not define 'basepath'")
+
+    settings = get_settings()
+    gene_dir = os.path.normpath(os.path.join(settings.workspace_dir, basepath, gene_name))
+    return os.path.join(gene_dir, f"{gene_name}.tbn")
+
+
+def _render_bsniffer_loading(request: Request, project_name: str, session_id: str, stdout: str) -> HTMLResponse:
+    return templates.TemplateResponse(
+        "bsniffer_loading.html",
+        {
+            "request": request,
+            "project_name": project_name,
+            "session_id": session_id,
+            "stdout_preview": stdout[-4000:],
+        },
+    )
+
+
+def _build_bsniffer_view_context(project_name: str, session_id: str, stdout: str) -> dict[str, object] | None:
+    state = _parse_bsniffer_stdout(stdout)
+    gene_name = state["gene"]
+
+    if not isinstance(gene_name, str) or not gene_name:
+        return None
+
+    tbn_path = _get_bsniffer_gene_tbn_path(project_name, gene_name)
+    if not os.path.exists(tbn_path):
+        raise HTTPException(status_code=404, detail=f"Expected gene TBN not found: {tbn_path}")
+
+    return {
+        "project_name": project_name,
+        "session_id": session_id,
+        "gene_name": gene_name,
+        "contig_name": state["contig"],
+        "combination": state["combination"],
+        "raw_score": state["raw_score"],
+        "combination_hits": state["combination_hits"],
+        "tbn_content": _read_text_file(tbn_path),
+    }
+
+
+@router.post("/projects/{gt_filename}/bsniffer-load")
+def bsniffer_load(gt_filename: str):
+    project_name = _project_name_from_gt_filename(gt_filename)
+
+    try:
+        session_id, _ = start_bsniffer_session(project_name, gt_filename)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"BSniffer execution error: {e}")
+
+    return RedirectResponse(
+        url=f"/projects/{project_name}/bsniffer/view?session_id={session_id}",
+        status_code=303,
+    )
+
+
+@router.get("/projects/{project_name}/bsniffer/view", response_class=HTMLResponse)
+def bsniffer_view(request: Request, project_name: str, session_id: str):
+    try:
+        get_bsniffer_session(session_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Unknown BSniffer session")
+
+    try:
+        refresh_bsniffer_session_output(session_id, timeout_s=1.0)
+    except Exception:
+        pass
+
+    session = get_bsniffer_session(session_id)
+    stdout = session.transcript
+    context = _build_bsniffer_view_context(project_name, session_id, stdout)
+
+    if context is None:
+        return _render_bsniffer_loading(request, project_name, session_id, stdout)
+
+    return templates.TemplateResponse(
+        "bsniffer_view.html",
+        {
+            "request": request,
+            **context,
+        },
+    )
+
+
+@router.post("/projects/{gt_filename}/bsniffer/action")
+def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str = Form(...)):
+    project_name = _project_name_from_gt_filename(gt_filename)
+
+    action_map = {
+        "accept_combination": "1",
+        "previous_combination": "2",
+        "next_combination": "3",
+        "previous_contig": "4",
+        "next_contig": "5",
+        "mark_used_hits": "7",
+        "pass_gene": "pass_gene",
+    }
+
+    action_input = action_map.get(action)
+    if action_input is None:
+        raise HTTPException(status_code=400, detail=f"Unsupported BSniffer action: {action}")
+
+    try:
+        send_bsniffer_action(session_id, action_input)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"BSniffer action execution error: {e}")
+
+    return RedirectResponse(
+        url=f"/projects/{project_name}/bsniffer/view?session_id={session_id}",
+        status_code=303,
+    )
+
+
+@router.post("/projects/{gt_filename}/bsniffer/close")
+def bsniffer_close(gt_filename: str, session_id: str = Form(...)):
+    _project_name_from_gt_filename(gt_filename)
+    stop_bsniffer_session(session_id)
+    return RedirectResponse(url="/", status_code=303)

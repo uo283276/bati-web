@@ -74,6 +74,99 @@ def _list_tbn_files(tbn_dir: str) -> list[str]:
 def _read_text_file(path: str) -> str:
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         return f.read()
+    
+def _require_valid_tbn_filename(tbn_filename: str) -> None:
+    if "/" in tbn_filename or "\\" in tbn_filename or not tbn_filename.endswith(".tbn"):
+        raise HTTPException(status_code=400, detail="Invalid TBN filename")
+
+
+def _resolve_existing_tbn_path(project_name: str, tbn_filename: str) -> tuple[str, str]:
+    _require_valid_tbn_filename(tbn_filename)
+    tbn_dir = _require_tbn_dir(project_name)
+    tbn_path = os.path.join(tbn_dir, tbn_filename)
+
+    if not os.path.exists(tbn_path):
+        raise HTTPException(status_code=404, detail="TBN file not found")
+
+    return tbn_dir, tbn_path
+
+
+def _build_tbn_view_state(tbn_dir: str, selected: str | None, hit: int) -> dict[str, object]:
+    contigs = _list_tbn_files(tbn_dir)
+    content = ""
+    hit_data = None
+    hit_count = 0
+    preamble = ""
+    hit_blocks: list[dict] = []
+
+    if selected:
+        tbn_path = os.path.join(tbn_dir, selected)
+        content = _read_text_file(tbn_path)
+        hits = _parse_blast_hits(content)
+        preamble, hit_blocks = _split_blast_text(content)
+        hit_count = len(hits)
+
+        if hits:
+            hit = min(hit, len(hits) - 1)
+            hit_data = hits[hit]
+
+    return {
+        "contigs": contigs,
+        "selected": selected,
+        "content": content,
+        "hit": hit_data,
+        "hit_index": hit if hit_count else 0,
+        "hit_count": hit_count,
+        "preamble": preamble,
+        "hit_blocks": hit_blocks,
+    }
+
+
+def _render_tbn_viewer(
+    request: Request,
+    *,
+    project_name: str,
+    tbn_dir: str,
+    selected: str | None,
+    hit: int,
+) -> HTMLResponse:
+    state = _build_tbn_view_state(tbn_dir, selected, hit)
+
+    contigs = state["contigs"]
+    if not isinstance(contigs, list):
+        raise HTTPException(status_code=500, detail="Invalid TBN viewer state: contigs")
+
+    selected_name = state["selected"]
+    if selected_name is not None and not isinstance(selected_name, str):
+        raise HTTPException(status_code=500, detail="Invalid TBN viewer state: selected")
+
+    hit_index = state["hit_index"]
+    hit_count = state["hit_count"]
+    if not isinstance(hit_index, int) or not isinstance(hit_count, int):
+        raise HTTPException(status_code=500, detail="Invalid TBN viewer state: hit counters")
+
+    prev_contig = None
+    next_contig = None
+
+    if selected_name is not None and selected_name in contigs:
+        current_index = contigs.index(selected_name)
+        prev_contig = contigs[current_index - 1] if current_index > 0 else None
+        next_contig = contigs[current_index + 1] if current_index < len(contigs) - 1 else None
+    elif contigs:
+        next_contig = contigs[1] if len(contigs) > 1 else None
+
+    context = {
+        "request": request,
+        "project_name": project_name,
+        **state,
+        "prev_hit": hit_index - 1 if hit_count and hit_index > 0 else None,
+        "next_hit": hit_index + 1 if hit_count and hit_index < hit_count - 1 else None,
+        "prev_contig": prev_contig,
+        "next_contig": next_contig,
+    }
+
+    return templates.TemplateResponse("viewer.html", context)
+
 
 def _parse_blast_hits(tbn_text: str) -> list[dict]:
     import re
@@ -275,62 +368,25 @@ def list_project_contigs(project_name: str):
 
 @router.get("/projects/{project_name}/tbn/{tbn_filename}", response_class=PlainTextResponse)
 def view_tbn_file(project_name: str, tbn_filename: str):
-    if "/" in tbn_filename or "\\" in tbn_filename or not tbn_filename.endswith(".tbn"):
-        raise HTTPException(status_code=400, detail="Invalid TBN filename")
-    tbn_dir = _require_tbn_dir(project_name)
-    tbn_path = os.path.join(tbn_dir, tbn_filename)
-
-    if not os.path.exists(tbn_path):
-        raise HTTPException(status_code=404, detail="TBN file not found")
-
+    _, tbn_path = _resolve_existing_tbn_path(project_name, tbn_filename)
     content = _read_text_file(tbn_path)
-
     return PlainTextResponse(content)
+
 
 @router.get("/projects/{project_name}/viewer", response_class=HTMLResponse)
 def project_viewer(request: Request, project_name: str, hit: int = Query(0, ge=0)):
     tbn_dir = _require_tbn_dir(project_name)
     contigs = _list_tbn_files(tbn_dir)
-
     selected = contigs[0] if contigs else None
-    content = ""
-    hit_data = None
-    hit_count = 0
-    preamble = ""
-    hit_blocks = []
 
-    if selected:
-        tbn_path = os.path.join(tbn_dir, selected)
-        content = _read_text_file(tbn_path)
-
-        hits = _parse_blast_hits(content)
-        preamble, hit_blocks = _split_blast_text(content)
-
-        hit_count = len(hits)
-
-        if hits:
-            hit = min(hit, len(hits) - 1)
-            hit_data = hits[hit]
-
-    return templates.TemplateResponse(
-        "viewer.html",
-        {
-            "request": request,
-            "project_name": project_name,
-            "contigs": contigs,
-            "selected": selected,
-            "content": content,
-            "hit": hit_data,
-            "hit_index": hit if hit_count else 0,
-            "hit_count": hit_count,
-            "prev_hit": hit - 1 if hit_count and hit > 0 else None,
-            "next_hit": hit + 1 if hit_count and hit < hit_count - 1 else None,
-            "prev_contig": None,
-            "next_contig": contigs[1] if len(contigs) > 1 else None,
-            "preamble": preamble,
-            "hit_blocks": hit_blocks,
-        },
+    return _render_tbn_viewer(
+        request,
+        project_name=project_name,
+        tbn_dir=tbn_dir,
+        selected=selected,
+        hit=hit,
     )
+
 
 @router.get("/projects/{project_name}/viewer/{tbn_filename}", response_class=HTMLResponse)
 def project_viewer_contig(
@@ -339,50 +395,17 @@ def project_viewer_contig(
     tbn_filename: str,
     hit: int = Query(0, ge=0),
 ):
-    if "/" in tbn_filename or "\\" in tbn_filename or not tbn_filename.endswith(".tbn"):
-        raise HTTPException(status_code=400, detail="Invalid TBN filename")
-    tbn_dir = _require_tbn_dir(project_name)
-    contigs = _list_tbn_files(tbn_dir)
+    _, tbn_path = _resolve_existing_tbn_path(project_name, tbn_filename)
+    tbn_dir = os.path.dirname(tbn_path)
 
-    tbn_path = os.path.join(tbn_dir, tbn_filename)
-    if not os.path.exists(tbn_path):
-        raise HTTPException(status_code=404, detail="TBN file not found")
-
-    content = _read_text_file(tbn_path)
-    hits = _parse_blast_hits(content)
-    preamble, hit_blocks = _split_blast_text(content)
-
-    hit_count = len(hits)
-    hit_data = None
-
-    if hits:
-        hit = min(hit, len(hits) - 1)
-        hit_data = hits[hit]
-
-    current_index = contigs.index(tbn_filename) if tbn_filename in contigs else -1
-
-    prev_contig = contigs[current_index - 1] if current_index > 0 else None
-    next_contig = contigs[current_index + 1] if current_index != -1 and current_index < len(contigs) - 1 else None
-
-    return templates.TemplateResponse(
-        "viewer.html",
-        {
-            "request": request,
-            "project_name": project_name,
-            "contigs": contigs,
-            "selected": tbn_filename,
-            "content": content,
-            "hit": hit_data,
-            "hit_index": hit if hit_count else 0,
-            "hit_count": hit_count,
-            "prev_hit": hit - 1 if hit_count and hit > 0 else None,
-            "next_hit": hit + 1 if hit_count and hit < hit_count - 1 else None,
-            "prev_contig": prev_contig,
-            "next_contig": next_contig,
-            "preamble": preamble,
-            "hit_blocks": hit_blocks,
-        },
+    return _render_tbn_viewer(
+        request,
+        project_name=project_name,
+        tbn_dir=tbn_dir,
+        selected=tbn_filename,
+        hit=hit,
     )
+
 
 @router.post("/projects/{gt_filename}/bsniffer-load")
 def bsniffer_load(gt_filename: str):
@@ -401,55 +424,65 @@ def bsniffer_load(gt_filename: str):
     )
 
 
-@router.get("/projects/{project_name}/bsniffer/view", response_class=HTMLResponse)
-def bsniffer_view(request: Request, project_name: str, session_id: str):
-    try:
-        session = get_bsniffer_session(session_id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Unknown BSniffer session")
+def _render_bsniffer_loading(request: Request, project_name: str, session_id: str, stdout: str) -> HTMLResponse:
+    return templates.TemplateResponse(
+        "bsniffer_loading.html",
+        {
+            "request": request,
+            "project_name": project_name,
+            "session_id": session_id,
+            "stdout_preview": stdout[-4000:],
+        },
+    )
 
-    # Intentar leer un poco más de salida sin bloquear demasiado
-    try:
-        refresh_bsniffer_session_output(session_id, timeout_s=1.0)
-        session = get_bsniffer_session(session_id)
-    except Exception:
-        pass
 
-    stdout = session.transcript
+def _build_bsniffer_view_context(project_name: str, session_id: str, stdout: str) -> dict[str, object] | None:
     state = _parse_bsniffer_stdout(stdout)
     gene_name = state["gene"]
 
-    # Si aún no está listo, muestra una pantalla de carga en vez de error 500
     if not isinstance(gene_name, str) or not gene_name:
-        return templates.TemplateResponse(
-            "bsniffer_loading.html",
-            {
-                "request": request,
-                "project_name": project_name,
-                "session_id": session_id,
-                "stdout_preview": stdout[-4000:],
-            },
-        )
+        return None
 
     tbn_path = _get_bsniffer_gene_tbn_path(project_name, gene_name)
-
     if not os.path.exists(tbn_path):
         raise HTTPException(status_code=404, detail=f"Expected gene TBN not found: {tbn_path}")
 
-    tbn_content = _read_text_file(tbn_path)
+    return {
+        "project_name": project_name,
+        "session_id": session_id,
+        "gene_name": gene_name,
+        "contig_name": state["contig"],
+        "combination": state["combination"],
+        "raw_score": state["raw_score"],
+        "combination_hits": state["combination_hits"],
+        "tbn_content": _read_text_file(tbn_path),
+    }
+
+
+@router.get("/projects/{project_name}/bsniffer/view", response_class=HTMLResponse)
+def bsniffer_view(request: Request, project_name: str, session_id: str):
+    try:
+        get_bsniffer_session(session_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Unknown BSniffer session")
+
+    try:
+        refresh_bsniffer_session_output(session_id, timeout_s=1.0)
+    except Exception:
+        pass
+
+    session = get_bsniffer_session(session_id)
+    stdout = session.transcript
+    context = _build_bsniffer_view_context(project_name, session_id, stdout)
+
+    if context is None:
+        return _render_bsniffer_loading(request, project_name, session_id, stdout)
 
     return templates.TemplateResponse(
         "bsniffer_view.html",
         {
             "request": request,
-            "project_name": project_name,
-            "session_id": session_id,
-            "gene_name": gene_name,
-            "contig_name": state["contig"],
-            "combination": state["combination"],
-            "raw_score": state["raw_score"],
-            "combination_hits": state["combination_hits"],
-            "tbn_content": tbn_content,
+            **context,
         },
     )
 
