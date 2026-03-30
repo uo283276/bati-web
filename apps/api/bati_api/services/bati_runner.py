@@ -28,15 +28,17 @@ Non-responsibilities
 from __future__ import annotations
 
 import os
+import shutil
 import select
 import subprocess
 import time
 import uuid
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Optional, Sequence
 import pexpect
 
-from ..settings import get_settings
+from ..settings import BASE_DIR, get_settings
 from .container_service import ensure_bati_container
 from .run_service import RunInfo, create_run, finish_run, write_text
 
@@ -63,6 +65,35 @@ class BSnifferSession:
 
 
 _BSNIFFER_SESSIONS: dict[str, BSnifferSession] = {}
+
+
+def _patched_genetuner_path() -> Path:
+    return BASE_DIR / "apps" / "api" / "bati_api" / "bati_refactors" / "genetuner"
+
+
+def ensure_patched_genetuner() -> None:
+    """Copy the locally patched genetuner script into the running BATI container."""
+    container_name = ensure_bati_container()
+    local_path = _patched_genetuner_path()
+
+    if not local_path.exists():
+        return
+
+    if not shutil.which("docker"):
+        raise RuntimeError("Docker CLI is not available in PATH")
+
+    subprocess.run(
+        ["docker", "cp", str(local_path), f"{container_name}:/usr/local/bin/genetuner"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    subprocess.run(
+        ["docker", "exec", container_name, "chmod", "+x", "/usr/local/bin/genetuner"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
 
 
 def _docker_exec_base_cmd() -> list[str]:
@@ -130,6 +161,9 @@ def cleanup_stale_bsniffer_sessions(max_idle_s: float = 1800.0) -> None:
 def run_shell(project_name: str, step: str, shell_cmd: str, *, timeout_s: Optional[int] = None) -> RunResult:
     settings = get_settings()
     timeout = timeout_s or settings.default_run_timeout_s
+
+    if "genetuner" in shell_cmd:
+        ensure_patched_genetuner()
 
     run = create_run(
         project_name=project_name,
@@ -220,6 +254,7 @@ def start_bsniffer_session(project_name: str, gt_filename: str, *, timeout_s: Op
         raise ValueError("Invalid project filename")
 
     cleanup_stale_bsniffer_sessions()
+    ensure_patched_genetuner()
 
     cmd = _docker_exec_interactive_cmd() + " bsniffer"
     process = pexpect.spawn(

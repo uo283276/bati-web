@@ -53,6 +53,21 @@
                 BSniffer load
               </button>
             </form>
+            <form action="/projects/{{ p }}/genetuner/webout" method="get" class="inline">
+              <input
+                type="text"
+                name="gene"
+                placeholder="gene"
+                class="rounded-lg border border-line px-2 py-1 text-sm"
+                required
+              />
+              <button
+                type="submit"
+                class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50"
+              >
+                Genetuner (debug)
+              </button>
+            </form>
             </div>
           </div>
         {% endfor %}

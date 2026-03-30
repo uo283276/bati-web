@@ -17,6 +17,8 @@ from .routes import (
     tbex_router,
     bsniffer_router,
     runs_router,
+    genetuner_router,
+
 )
 from .services.container_service import remove_bati_container
 
@@ -27,6 +29,7 @@ app.include_router(projects_router)
 app.include_router(tbex_router)
 app.include_router(bsniffer_router)
 app.include_router(runs_router)
+app.include_router(genetuner_router)
 
 
 @app.get("/health")

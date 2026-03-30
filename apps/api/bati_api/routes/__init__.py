@@ -3,6 +3,7 @@ from .projects import router as projects_router
 from .tbex import router as tbex_router
 from .bsniffer import router as bsniffer_router
 from .runs import router as runs_router
+from .genetuner import router as genetuner_router
 
 __all__ = [
     "home_router",
@@ -10,4 +11,5 @@ __all__ = [
     "tbex_router",
     "bsniffer_router",
     "runs_router",
+    "genetuner_router",
 ]
