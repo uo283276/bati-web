@@ -63,8 +63,19 @@ class BSnifferSession:
     created_at: float = field(default_factory=time.time)
     last_activity_at: float = field(default_factory=time.time)
 
+@dataclass
+class GeneTunerSession:
+    session_id: str
+    project_name: str
+    gt_filename: str
+    gene: str
+    process: pexpect.spawn
+    last_json: str = ""
+    created_at: float = field(default_factory=time.time)
+    last_activity_at: float = field(default_factory=time.time)
 
 _BSNIFFER_SESSIONS: dict[str, BSnifferSession] = {}
+_GENETUNER_SESSIONS: dict[str, GeneTunerSession] = {}
 
 
 def _patched_genetuner_path() -> Path:
@@ -156,6 +167,20 @@ def cleanup_stale_bsniffer_sessions(max_idle_s: float = 1800.0) -> None:
 
     for session_id in stale_ids:
         stop_bsniffer_session(session_id)
+
+def cleanup_stale_genetuner_sessions(max_idle_s: float = 1800.0) -> None:
+    now = time.time()
+    stale_ids: list[str] = []
+
+    for session_id, session in list(_GENETUNER_SESSIONS.items()):
+        if not session.process.isalive():
+            stale_ids.append(session_id)
+            continue
+        if now - session.last_activity_at > max_idle_s:
+            stale_ids.append(session_id)
+
+    for session_id in stale_ids:
+        stop_genetuner_session(session_id)
 
 
 def run_shell(project_name: str, step: str, shell_cmd: str, *, timeout_s: Optional[int] = None) -> RunResult:
@@ -330,6 +355,11 @@ def send_bsniffer_action(session_id: str, action_input: str, *, timeout_s: Optio
             process.expect(r"Please type option number", timeout=timeout)
             _append_pexpect_output(session)
 
+        elif action_input == "7":
+            process.sendline("7")
+            process.expect(r"Please type option number", timeout=timeout)
+            _append_pexpect_output(session)
+            
         elif action_input == "1":
             process.sendline("1")
 
@@ -370,6 +400,108 @@ def stop_bsniffer_session(session_id: str) -> None:
     try:
         if session.process.isalive():
             session.process.sendline("9")
+    except Exception:
+        pass
+
+    try:
+        session.process.close(force=True)
+    except Exception:
+        pass
+
+def _extract_genetuner_json(raw_output: str) -> str:
+    json_start = raw_output.find("{")
+    sync_idx = raw_output.find("---WEBOUT_SYNC---")
+    if json_start != -1:
+        end_idx = sync_idx if sync_idx != -1 else len(raw_output)
+        return raw_output[json_start:end_idx].strip()
+    return ""
+
+def start_genetuner_session(project_name: str, gt_filename: str, gene: str, *, timeout_s: Optional[int] = None) -> tuple[str, str]:
+    settings = get_settings()
+    timeout = timeout_s or max(settings.default_run_timeout_s, 20)
+
+    if "/" in gt_filename or "\\" in gt_filename or not gt_filename.endswith(".gt"):
+        raise ValueError("Invalid project filename")
+
+    cleanup_stale_genetuner_sessions()
+    ensure_patched_genetuner()
+
+    cmd = _docker_exec_interactive_cmd() + f" genetuner projects/{gt_filename} {gene} --webout"
+    process = pexpect.spawn(
+        cmd,
+        encoding="utf-8",
+        timeout=timeout,
+    )
+
+    session_id = str(uuid.uuid4())[:8]
+    session = GeneTunerSession(
+        session_id=session_id,
+        project_name=project_name,
+        gt_filename=gt_filename,
+        gene=gene,
+        process=process,
+    )
+    _GENETUNER_SESSIONS[session_id] = session
+    session.last_activity_at = time.time()
+
+    try:
+        process.expect([r"---WEBOUT_SYNC---", pexpect.EOF], timeout=timeout)
+        raw_output = process.before if isinstance(process.before, str) else ""
+        session.last_json = _extract_genetuner_json(raw_output)
+    except pexpect.TIMEOUT as e:
+        raw_output = process.before if isinstance(process.before, str) else ""
+        raise RuntimeError(
+            "GeneTuner did not output initial JSON successfully.\n\n"
+            f"Captured output:\n{raw_output[-4000:]}"
+        ) from e
+
+    return session_id, session.last_json
+
+def get_genetuner_session(session_id: str) -> GeneTunerSession:
+    session = _GENETUNER_SESSIONS.get(session_id)
+    if session is None:
+        raise KeyError(f"Unknown GeneTuner session: {session_id}")
+    return session
+
+def send_genetuner_action(session_id: str, action_input: str, *, timeout_s: Optional[int] = None) -> str:
+    settings = get_settings()
+    timeout = timeout_s or max(settings.default_run_timeout_s, 20)
+
+    session = get_genetuner_session(session_id)
+    process = session.process
+    process.timeout = timeout
+
+    try:
+        process.sendline(action_input)
+        
+        if action_input == "q":
+            process.expect(pexpect.EOF, timeout=timeout)
+            session.last_json = '{"status": "closed"}'
+        else:
+            process.expect([r"---WEBOUT_SYNC---", pexpect.EOF], timeout=timeout)
+            raw_output = process.before if isinstance(process.before, str) else ""
+            extracted = _extract_genetuner_json(raw_output)
+            if extracted:
+                session.last_json = extracted
+            
+        session.last_activity_at = time.time()
+    except pexpect.TIMEOUT as e:
+        raw_output = process.before if isinstance(process.before, str) else ""
+        raise RuntimeError(
+            f"GeneTuner action '{action_input}' timed out.\n\n"
+            f"Captured output:\n{raw_output[-4000:]}"
+        ) from e
+
+    return session.last_json
+
+def stop_genetuner_session(session_id: str) -> None:
+    session = _GENETUNER_SESSIONS.pop(session_id, None)
+    if session is None:
+        return
+
+    try:
+        if session.process.isalive():
+            session.process.sendline("q")
     except Exception:
         pass
 

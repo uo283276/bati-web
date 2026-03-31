@@ -112,14 +112,6 @@
         </button>
       </form>
 
-      <form action="/projects/{{ project_name }}.gt/bsniffer/action" method="post">
-        <input type="hidden" name="action" value="mark_used_hits">
-        <input type="hidden" name="session_id" value="{{ session_id }}">
-        <button type="submit" class="rounded-lg border border-line bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100">
-          Mark used hits
-        </button>
-      </form>
-
       <form action="/projects/{{ project_name }}.gt/bsniffer/action" method="post" onsubmit="return confirm('Are you sure you want to pass this gene?');">
         <input type="hidden" name="action" value="pass_gene">
         <input type="hidden" name="session_id" value="{{ session_id }}">

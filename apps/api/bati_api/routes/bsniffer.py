@@ -15,6 +15,7 @@ from ..services.bati_runner import (
     stop_bsniffer_session,
 )
 from ..services.gt_service import read_gt
+from ..services.project_state_service import mark_gene_skipped, record_bsniffer_acceptance
 from ..settings import get_settings
 
 templates = Jinja2Templates(directory="templates")
@@ -32,12 +33,20 @@ def _read_text_file(path: str) -> str:
         return f.read()
 
 
-def _parse_bsniffer_stdout(stdout: str) -> dict[str, str | int | None]:
+def _parse_bsniffer_stdout(stdout: str) -> dict[str, str | int | list[int] | None]:
     gene_match = re.findall(r"\n([^\n]+)\nContig:", stdout)
     contig_match = re.findall(r"Contig:\s*([^\n]+)", stdout)
     combination_match = re.findall(r"Combination:\s*(\d+)", stdout)
     score_match = re.findall(r"Raw score:\s*([^\n]+)", stdout)
     combo_hits_match = re.findall(r"Raw score:\s*[^\n]+\n([0-9,\s]+)", stdout)
+
+    combination_hits: list[int] | None = None
+    if combo_hits_match:
+        raw_hits = combo_hits_match[-1].strip()
+        if raw_hits:
+            combination_hits = [int(x.strip()) for x in raw_hits.split(",") if x.strip().isdigit()]
+        else:
+            combination_hits = []
 
     if not gene_match:
         return {
@@ -55,7 +64,7 @@ def _parse_bsniffer_stdout(stdout: str) -> dict[str, str | int | None]:
         "contig": contig_match[-1].strip() if contig_match else None,
         "combination": int(combination_match[-1]) if combination_match else None,
         "raw_score": score_match[-1].strip() if score_match else None,
-        "combination_hits": combo_hits_match[-1].strip() if combo_hits_match else None,
+        "combination_hits": combination_hits,
     }
 
 
@@ -154,13 +163,20 @@ def bsniffer_view(request: Request, project_name: str, session_id: str):
 def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str = Form(...)):
     project_name = _project_name_from_gt_filename(gt_filename)
 
+    try:
+        session = get_bsniffer_session(session_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Unknown BSniffer session")
+
+    state_before = _parse_bsniffer_stdout(session.transcript)
+    gene_name_before = state_before["gene"]
+
     action_map = {
         "accept_combination": "1",
         "previous_combination": "2",
         "next_combination": "3",
         "previous_contig": "4",
         "next_contig": "5",
-        "mark_used_hits": "7",
         "pass_gene": "pass_gene",
     }
 
@@ -169,7 +185,35 @@ def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str =
         raise HTTPException(status_code=400, detail=f"Unsupported BSniffer action: {action}")
 
     try:
-        send_bsniffer_action(session_id, action_input)
+        if action == "accept_combination":
+            send_bsniffer_action(session_id, "7")
+            send_bsniffer_action(session_id, action_input)
+        else:
+            send_bsniffer_action(session_id, action_input)
+
+        if action == "accept_combination":
+            if not isinstance(gene_name_before, str) or not gene_name_before:
+                raise HTTPException(status_code=500, detail="Could not determine accepted gene before BSniffer action")
+
+            selected_combination = state_before["combination"]
+            raw_score = state_before["raw_score"]
+            contig_tbn = state_before["contig"]
+            combination_hits = state_before["combination_hits"]
+
+            record_bsniffer_acceptance(
+                project_name,
+                gene_name_before,
+                selected_combination=selected_combination if isinstance(selected_combination, int) else None,
+                combination_hits=combination_hits if isinstance(combination_hits, list) else None,
+                raw_score=raw_score, # type: ignore
+                contig_tbn=contig_tbn if isinstance(contig_tbn, str) else None,
+            )
+
+        elif action == "pass_gene":
+            if not isinstance(gene_name_before, str) or not gene_name_before:
+                raise HTTPException(status_code=500, detail="Could not determine skipped gene before BSniffer action")
+
+            mark_gene_skipped(project_name, gene_name_before)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"BSniffer action execution error: {e}")
 

@@ -1,13 +1,20 @@
 from __future__ import annotations
 
 import json
+import os
 
-from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, HTTPException, Query, Request, Form
+from fastapi.responses import JSONResponse, HTMLResponse
+from fastapi.templating import Jinja2Templates
 
-from ..services.bati_runner import run_shell
+from ..services.bati_runner import (
+    start_genetuner_session,
+    send_genetuner_action,
+    stop_genetuner_session
+)
 
 router = APIRouter()
+templates = Jinja2Templates(directory="templates")
 
 
 def _project_name_from_gt_filename(gt_filename: str) -> str:
@@ -16,45 +23,108 @@ def _project_name_from_gt_filename(gt_filename: str) -> str:
     return gt_filename[:-3]
 
 
-@router.get("/projects/{gt_filename}/genetuner/webout")
-def genetuner_webout(
+@router.get("/projects/{gt_filename}/genetuner/auto", response_class=HTMLResponse)
+def genetuner_auto_select(
+    request: Request,
     gt_filename: str,
-    gene: str = Query(..., description="Gene or tbn file to open in GeneTuner"),
+):
+    project_name = _project_name_from_gt_filename(gt_filename)
+    json_path = os.path.join("workspace", "projects", f"{project_name}.json")
+
+    selected_gene = None
+    try:
+        with open(json_path, "r") as f:
+            data = json.load(f)
+            genes = data.get("genes", {})
+            for gene_name, info in genes.items():
+                if info.get("ready_for_genetuner") and not info.get("genetuner_completed"):
+                    selected_gene = gene_name
+                    break
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Could not read project JSON: {exc}")
+    
+    if not selected_gene:
+        msg = "<h3>All genes completed or none ready for GeneTuner!</h3><a href='/'>Go Back</a>"
+        return HTMLResponse(f"<div style='padding:2rem;font-family:sans-serif'>{msg}</div>")
+
+    return templates.TemplateResponse(
+        "genetuner_view.html",
+        {
+            "request": request,
+            "project_name": project_name,
+            "gt_filename": gt_filename,
+            "gene": selected_gene,
+        },
+    )
+
+@router.post("/projects/{gt_filename}/genetuner/start")
+def genetuner_start(
+    gt_filename: str,
+    gene: str = Form(..., description="Gene or tbn file to open in GeneTuner"),
 ) -> JSONResponse:
     project_name = _project_name_from_gt_filename(gt_filename)
 
     try:
-        shell_cmd = f"genetuner projects/{gt_filename} {gene} --webout"
-        result = run_shell(
-            project_name=project_name,
-            step="genetuner_webout",
-            shell_cmd=shell_cmd,
+        session_id, initial_json = start_genetuner_session(
+            project_name=project_name, 
+            gt_filename=gt_filename, 
+            gene=gene
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"GeneTuner execution error: {exc}") from exc
 
-    stdout = (result.stdout or "").strip()
-    stderr = (result.stderr or "").strip()
+    # Mark gene as started in the project JSON
+    json_path = os.path.join("workspace", "projects", f"{project_name}.json")
+    try:
+        with open(json_path, "r") as f:
+            data = json.load(f)
+        if "genes" in data and gene in data["genes"]:
+            data["genes"][gene]["genetuner_started"] = True
+        with open(json_path, "w") as f:
+            json.dump(data, f, indent=2)
+    except Exception:
+        pass
 
-    json_start = stdout.find("{")
-    if json_start == -1:
-        raise HTTPException(
-            status_code=500,
-            detail=(
-                "GeneTuner did not return JSON. "
-                f"stdout was: {stdout!r}; stderr was: {stderr!r}"
-            ),
-        )
+    return JSONResponse(content={"session_id": session_id, "state": json.loads(initial_json)})
+
+@router.post("/projects/{gt_filename}/genetuner/action")
+def genetuner_action(
+    gt_filename: str,
+    session_id: str = Form(...),
+    action: str = Form(...),
+) -> JSONResponse:
+    try:
+        new_json = send_genetuner_action(session_id, action)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"GeneTuner action error: {exc}") from exc
 
     try:
-        payload = json.loads(stdout[json_start:])
+        payload = json.loads(new_json)
     except json.JSONDecodeError as exc:
         raise HTTPException(
-            status_code=500,
-            detail=(
-                "GeneTuner returned invalid JSON. "
-                f"stdout was: {stdout!r}; stderr was: {stderr!r}"
-            ),
+            status_code=500, detail="GeneTuner returned invalid JSON after action."
         ) from exc
 
-    return JSONResponse(content=payload)
+    return JSONResponse(content={"session_id": session_id, "state": payload})
+
+@router.post("/projects/{gt_filename}/genetuner/close")
+def genetuner_close(
+    gt_filename: str,
+    session_id: str = Form(...),
+    gene: str = Form(None),
+    save_completed: str = Form("false"),
+):
+    stop_genetuner_session(session_id)
+    if gene and save_completed.lower() == "true":
+        project_name = _project_name_from_gt_filename(gt_filename)
+        json_path = os.path.join("workspace", "projects", f"{project_name}.json")
+        try:
+             with open(json_path, "r") as f:
+                 data = json.load(f)
+             if "genes" in data and gene in data["genes"]:
+                 data["genes"][gene]["genetuner_completed"] = True
+             with open(json_path, "w") as f:
+                 json.dump(data, f, indent=2)
+        except Exception as e:
+             pass
+    return JSONResponse(content={"status": "closed"})

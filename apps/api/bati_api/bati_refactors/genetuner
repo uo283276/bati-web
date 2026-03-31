@@ -26,6 +26,56 @@ sub message { return; }
 sub tprompt { return 'y'; }
 sub prompt_for_expression { return ''; }
 
+package GT_Web_Screen;
+
+sub new { bless {}, shift }
+sub initScr { return; }
+sub endScr { print "---WEBOUT_END---\n"; return; }
+sub showVS {
+    my ($self, $hash) = @_;
+    print main::export_web_state($hash);
+    print "\n---WEBOUT_SYNC---\n";
+    $| = 1; # flush stdout
+}
+sub get_char {
+    my $self = shift;
+    my $line = <STDIN>;
+    return 'q' unless defined $line;
+    $line =~ s/\r?\n$//; # chomp
+    
+    # Handle composite commands from web UI
+    if ($line eq 'ctrlz') {
+        return chr(26);
+    }
+    elsif ($line =~ /^ctrlg\:(.*)$/) {
+        $self->{'_last_prompt_val'} = $1;
+        return chr(7);
+    }
+    elsif ($line =~ /^(.+?)\:(.*)$/) {
+        $self->{'_last_prompt_val'} = $2;
+        return $1;
+    }
+    return lc($line);
+}
+sub message {
+    my ($self, $hash, $msg) = @_;
+    $hash->{'web_message'} = $msg;
+}
+sub tprompt {
+    my ($self, $hash, $msg, $options) = @_;
+    return 'y';
+}
+sub prompt_for_expression {
+    my ($self, $hash, $msg) = @_;
+    if (exists $self->{'_last_prompt_val'}) {
+        my $val = $self->{'_last_prompt_val'};
+        delete $self->{'_last_prompt_val'};
+        return $val;
+    }
+    return '';
+}
+
+
 package main;
 
 my $terminal;
@@ -94,8 +144,11 @@ my $file          = shift @{$opts{'files'}};                   #File to edit
 $settings_path = '' unless ($settings_path);
 $file          = '' unless ($file);
 
-if ($opts{'batch'}){
+if ($opts{'batch'} && !$opts{'webout'}){
   $terminal = GT_Null_Screen->new();
+}
+elsif ($opts{'webout'}){
+  $terminal = GT_Web_Screen->new();
 }
 else{
   eval 'require Term::Screen';
@@ -178,12 +231,9 @@ print OUT "Locked";
 close OUT;
 initVS( \%vs );
 
-if ($opts{'webout'}){
-  print export_web_state(\%vs);
-  exit 0;
-}
+# Removed early webout exit so it falls into the main interactive loop
 
-if ($opts{'batch'}){
+if ($opts{'batch'} && !$opts{'webout'}){
   print "Running GeneTuner in batch mode...\n";
   print "Setting splice frames. This may take a few minutes...\n";
   set_splice_frames( \%vs );
@@ -494,13 +544,10 @@ sub export_web_state {
   refreshS($hash, 120, 20);
   getcexon($hash);
 
-  my @screen_lines = ();
-  foreach my $line (sort { $a <=> $b } keys %{ $hash->{'screen'} }) {
-    push @screen_lines, {
-      'line' => 0 + $line,
-      'text' => $hash->{'screen'}{$line}
-    };
-  }
+
+
+  my $web_msg = exists($hash->{'web_message'}) ? $hash->{'web_message'} : undef;
+  delete $hash->{'web_message'};
 
   my @exons = ();
   if (exists($hash->{'features'}{'exon'})){
@@ -577,12 +624,14 @@ sub export_web_state {
     'current_real_position' => realpos($hash, $hash->{'cpos'}),
     'query_length' => $hash->{'qlength'},
     'strand' => $hash->{'strand'},
+    'step' => $hash->{'step'},
     'contig' => {
       'chr' => $hash->{'contig'}{'chr'},
       'from' => $hash->{'contig'}{'from'},
       'to' => $hash->{'contig'}{'to'},
     },
-    'screen' => \@screen_lines,
+    'full_seq' => $hash->{'seq'},
+    'web_message' => $web_msg,
     'exons' => \@exons,
     'tblastn_hits' => \@tblastn_hits,
     'blastn_hits' => \@blastn_hits,
