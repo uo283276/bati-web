@@ -271,7 +271,7 @@ def run_tbex_load(project_name: str, gt_filename: str, *, stdin_attempts: Option
 
 
 
-def start_bsniffer_session(project_name: str, gt_filename: str, *, timeout_s: Optional[int] = None) -> tuple[str, str]:
+def start_bsniffer_session(project_name: str, gt_filename: str, gene_name: str | None = None, *, timeout_s: Optional[int] = None) -> tuple[str, str]:
     settings = get_settings()
     timeout = timeout_s or settings.default_run_timeout_s
 
@@ -281,6 +281,38 @@ def start_bsniffer_session(project_name: str, gt_filename: str, *, timeout_s: Op
     cleanup_stale_bsniffer_sessions()
     ensure_patched_genetuner()
 
+    # If a gene_name is given, use the CLI shortcut: bsniffer [project] [gene]
+    # This jumps directly to that gene without the welcome screen.
+    if gene_name:
+        cmd = _docker_exec_interactive_cmd() + f" bsniffer projects/{gt_filename} {gene_name}"
+        process = pexpect.spawn(
+            cmd,
+            encoding="utf-8",
+            timeout=timeout,
+        )
+
+        session_id = str(uuid.uuid4())[:8]
+        session = BSnifferSession(
+            session_id=session_id,
+            project_name=project_name,
+            gt_filename=gt_filename,
+            process=process,
+        )
+        _BSNIFFER_SESSIONS[session_id] = session
+        session.last_activity_at = time.time()
+
+        try:
+            process.expect(r"Please type option number")
+            _append_pexpect_output(session)
+        except pexpect.TIMEOUT as e:
+            raise RuntimeError(
+                f"BSniffer did not reach the interactive prompt for gene '{gene_name}'.\n\n"
+                f"Captured output:\n{session.transcript[-4000:]}"
+            ) from e
+
+        return session_id, session.transcript
+
+    # Default path: launch bsniffer interactively and select existing project
     cmd = _docker_exec_interactive_cmd() + " bsniffer"
     process = pexpect.spawn(
         cmd,

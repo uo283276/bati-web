@@ -17,9 +17,9 @@
         </p>
       </div>
       <div class="flex items-center gap-2">
-        <a href="/" id="btn-back" class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium transition-colors hover:bg-slate-50">
-          Back
-        </a>
+        <button onclick="exitGenetuner()" id="btn-back" class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium transition-colors hover:bg-slate-50">
+          Exit
+        </button>
       </div>
     </div>
   </div>
@@ -34,11 +34,12 @@
           <span id="mode-indicator" class="text-[10px] font-mono px-2 py-0.5 rounded-full border border-slate-700 text-slate-400">Normal</span>
         </div>
         <div class="flex items-center gap-3">
-            <button onclick="toggleAA()" class="text-[11px] font-bold tracking-wide uppercase px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md border border-slate-700 transition">
-                Toggle Protein Frames
+            <button onclick="toggleOtherFrames()" class="text-[11px] font-bold tracking-wide uppercase px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md border border-slate-700 transition">
+                Toggle Other Frames
             </button>
             <span id="position-display" class="text-[11px] font-mono text-slate-500"></span>
             <div id="loading-indicator" class="text-[11px] font-bold uppercase tracking-wide text-emerald-400 animate-pulse hidden bg-emerald-900/30 px-3 py-1 rounded-md border border-emerald-800">Processing...</div>
+            <div id="save-indicator" class="text-[11px] font-bold uppercase tracking-wide text-blue-400 hidden bg-blue-900/30 px-3 py-1 rounded-md border border-blue-800 transition-opacity">Saved</div>
         </div>
       </div>
       
@@ -55,6 +56,7 @@
               <span class="flex items-center gap-1.5"><div class="w-3 h-3 bg-slate-700 rounded-sm"></div> Other Exon</span>
               <span class="flex items-center gap-1.5"><div class="w-3 h-0.5 bg-emerald-500"></div> TBlastN Hit</span>
               <span class="flex items-center gap-1.5"><div class="w-1 h-3 bg-red-500 rounded-sm"></div> Cursor</span>
+              <span class="flex items-center gap-1.5"><div class="w-3 h-3 bg-amber-500/30 rounded-sm border border-amber-500"></div> Aligned Frame</span>
           </div>
           <div id="gt-messages" class="text-amber-400 text-sm font-mono empty:hidden"></div>
       </div>
@@ -74,6 +76,13 @@
         <button onclick="sendAction('p')" class="px-3 py-2 border border-line bg-white rounded-lg text-sm text-slate-600 hover:bg-slate-50 transition">Downstream (p)</button>
       </div>
 
+      <div class="grid grid-cols-2 gap-2">
+        <button onclick="sendAction('m')" class="col-span-2 px-3 py-2 border border-line bg-white rounded-lg text-sm text-slate-600 hover:bg-slate-50 transition flex justify-between items-center">
+          <span>Prev ATG (m)</span>
+          <span class="text-[10px] text-slate-400 font-mono">m</span>
+        </button>
+      </div>
+
       <h3 class="font-semibold text-sm border-b border-line pb-2 pt-2 text-slate-800">Exon Navigation</h3>
       
       <div class="grid grid-cols-2 gap-2">
@@ -85,6 +94,16 @@
             <span>Next Exon</span>
             <span class="bg-blue-200/50 text-blue-800 text-[10px] px-2 py-0.5 rounded">↓ (kd)</span>
         </button>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <button onclick="sendAction(',')" class="px-3 py-2 border border-line bg-white rounded-lg text-sm text-slate-600 hover:bg-slate-50 transition font-mono">Prev TBlastN (,)</button>
+        <button onclick="sendAction('.')" class="px-3 py-2 border border-line bg-white rounded-lg text-sm text-slate-600 hover:bg-slate-50 transition font-mono">Next TBlastN (.)</button>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <button onclick="sendAction('k')" class="px-3 py-2 border border-line bg-white rounded-lg text-sm text-slate-600 hover:bg-slate-50 transition font-mono">Prev BlastN (k)</button>
+        <button onclick="sendAction('l')" class="px-3 py-2 border border-line bg-white rounded-lg text-sm text-slate-600 hover:bg-slate-50 transition font-mono">Next BlastN (l)</button>
       </div>
 
       <h3 class="font-semibold text-sm border-b border-line pb-2 pt-2 text-slate-800">Exon Editing</h3>
@@ -100,12 +119,11 @@
       </div>
 
       <div class="text-[10px] text-slate-400 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 font-mono">
-        <strong>Drag & Drop:</strong> Click and drag on the sequence to set exon boundaries. 
-        The left edge sets the 5' boundary (z) and the right edge sets the 3' boundary (x) of the nearest exon.
+        <strong>Drag &amp; Drop:</strong> Drag from near the 5' or 3' edge of an exon to move that limit.
       </div>
 
       <div class="border-t border-line pt-4 flex flex-col gap-2">
-        <button onclick="promptAction('w', 'Enter warning message:')" class="px-3 py-2 border border-line bg-white rounded-lg text-sm text-slate-700 hover:bg-slate-50 w-full text-left transition shadow-sm font-medium flex justify-between items-center">
+        <button onclick="promptAction('w', 'Enter warning message (leave empty to clear):')" class="px-3 py-2 border border-line bg-white rounded-lg text-sm text-slate-700 hover:bg-slate-50 w-full text-left transition shadow-sm font-medium flex justify-between items-center">
             Add Warning
             <span class="bg-slate-100 text-slate-400 text-[10px] px-2 py-0.5 rounded font-mono border border-slate-200">w</span>
         </button>
@@ -117,15 +135,103 @@
         </button>
       </div>
 
-      <div class="mt-auto border-t border-line pt-4">
-        <button onclick="saveAndQuit()" class="w-full px-4 py-3 bg-blue-600 border border-transparent shadow-lg shadow-blue-500/30 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold transition-all focus:ring-2 focus:ring-offset-2 focus:ring-blue-600 flex items-center justify-center gap-2">
+      <!-- Advanced options (collapsible) -->
+      <div class="border-t border-line pt-4">
+        <button onclick="toggleAdvanced()" id="advanced-toggle" class="w-full flex justify-between items-center px-3 py-2 text-sm font-semibold text-slate-600 hover:text-slate-900 transition">
+          <span>Advanced Options</span>
+          <svg id="advanced-chevron" class="w-4 h-4 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </button>
+        <div id="advanced-panel" class="hidden mt-3 flex flex-col gap-3">
+
+          <p class="text-[10px] text-slate-500 font-medium uppercase tracking-wide">Extend Contig</p>
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="sendAction('<')" class="px-2 py-2 border border-line bg-white rounded-lg text-sm text-slate-600 hover:bg-slate-50 transition font-mono">&lt; +5kb upstream</button>
+            <button onclick="sendAction('>')" class="px-2 py-2 border border-line bg-white rounded-lg text-sm text-slate-600 hover:bg-slate-50 transition font-mono">&gt; +5kb downstream</button>
+          </div>
+
+          <p class="text-[10px] text-slate-500 font-medium uppercase tracking-wide">TBlastN E-value</p>
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="sendAction('d')" class="px-2 py-2 border border-emerald-200 bg-emerald-50 text-emerald-700 rounded-lg text-sm hover:bg-emerald-100 transition font-mono">↓ E-val (d)</button>
+            <button onclick="sendAction('e')" class="px-2 py-2 border border-amber-200 bg-amber-50 text-amber-700 rounded-lg text-sm hover:bg-amber-100 transition font-mono">↑ E-val (e)</button>
+          </div>
+
+          <p class="text-[10px] text-slate-500 font-medium uppercase tracking-wide">BlastN E-value</p>
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="sendAction('f')" class="px-2 py-2 border border-emerald-200 bg-emerald-50 text-emerald-700 rounded-lg text-sm hover:bg-emerald-100 transition font-mono">↓ E-val (f)</button>
+            <button onclick="sendAction('r')" class="px-2 py-2 border border-amber-200 bg-amber-50 text-amber-700 rounded-lg text-sm hover:bg-amber-100 transition font-mono">↑ E-val (r)</button>
+          </div>
+
+          <p class="text-[10px] text-slate-500 font-medium uppercase tracking-wide">Local TBlastN</p>
+          <div class="flex flex-col gap-2">
+            <button onclick="sendAction('s')" class="px-3 py-2 border border-purple-200 bg-purple-50 text-purple-700 rounded-lg text-sm hover:bg-purple-100 transition font-mono w-full text-left flex justify-between items-center">
+              Auto local search
+              <span class="text-[10px] font-mono bg-purple-100 px-1.5 rounded">s</span>
+            </button>
+            <div class="grid grid-cols-2 gap-2">
+              <button onclick="promptAction('(', 'Set 5\' genomic boundary + query start (AA position):')" class="px-2 py-2 border border-purple-200 bg-purple-50 text-purple-700 rounded-lg text-sm hover:bg-purple-100 transition font-mono">Set start (</button>
+              <button onclick="promptAction(')', 'Set 3\' genomic boundary + query end (AA position):')" class="px-2 py-2 border border-purple-200 bg-purple-50 text-purple-700 rounded-lg text-sm hover:bg-purple-100 transition font-mono">Set end )</button>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <button onclick="sendAction('h')" class="px-2 py-2 border border-emerald-200 bg-emerald-50 text-emerald-700 rounded-lg text-sm hover:bg-emerald-100 transition font-mono">↓ Local E (h)</button>
+              <button onclick="sendAction('y')" class="px-2 py-2 border border-amber-200 bg-amber-50 text-amber-700 rounded-lg text-sm hover:bg-amber-100 transition font-mono">↑ Local E (y)</button>
+            </div>
+          </div>
+
+          <p class="text-[10px] text-slate-500 font-medium uppercase tracking-wide">Pattern Search</p>
+          <div class="flex flex-col gap-2">
+            <button onclick="setNucleotideSearch()" class="px-3 py-2 border border-slate-200 bg-white text-slate-700 rounded-lg text-sm hover:bg-slate-50 transition font-mono w-full text-left flex justify-between items-center">
+              Set nucleotide pattern
+              <span class="text-[10px] font-mono bg-slate-100 px-1.5 rounded">Ctrl+F</span>
+            </button>
+            <button onclick="setPeptideSearch()" class="px-3 py-2 border border-slate-200 bg-white text-slate-700 rounded-lg text-sm hover:bg-slate-50 transition font-mono w-full text-left flex justify-between items-center">
+              Set peptide pattern
+              <span class="text-[10px] font-mono bg-slate-100 px-1.5 rounded">Ctrl+B</span>
+            </button>
+            <div class="grid grid-cols-2 gap-2">
+              <button onclick="sendAction('k2')" class="px-2 py-2 border border-slate-200 bg-white text-slate-700 rounded-lg text-sm hover:bg-slate-50 transition font-mono">← Find (F2)</button>
+              <button onclick="sendAction('k3')" class="px-2 py-2 border border-slate-200 bg-white text-slate-700 rounded-lg text-sm hover:bg-slate-50 transition font-mono">Find → (F3)</button>
+            </div>
+            <div id="search-pattern-display" class="hidden text-[10px] font-mono text-slate-500 bg-slate-50 border border-slate-200 rounded px-2 py-1 truncate"></div>
+          </div>
+
+        </div>
+      </div>
+
+      <div class="mt-auto border-t border-line pt-4 flex flex-col gap-2">
+        <button onclick="exitGenetuner()" class="w-full px-4 py-3 bg-blue-600 border border-transparent shadow-lg shadow-blue-500/30 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold transition-all focus:ring-2 focus:ring-offset-2 focus:ring-blue-600 flex items-center justify-center gap-2">
           <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
-          Save & Auto-Select Next
+          Finish Gene
         </button>
       </div>
     </div>
   </div>
 
+</div>
+
+</div>
+
+<!-- Exit Modal -->
+<div id="exit-modal" class="fixed inset-0 z-50 hidden">
+  <div class="absolute inset-0 bg-black/50 backdrop-blur-sm" onclick="closeExitModal()"></div>
+  <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white rounded-2xl shadow-2xl border border-slate-200 p-8 w-[420px] max-w-[90vw]">
+    <h3 class="text-lg font-semibold text-slate-900 mb-2">Are you done with this gene?</h3>
+    <p class="text-sm text-slate-500 mb-6">
+      Choose whether to mark <strong class="text-slate-800" id="exit-gene-name"></strong> as complete or save your progress as a draft to resume later.
+    </p>
+    <div class="flex flex-col gap-3">
+      <button onclick="completeAndExit()" class="w-full px-4 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-semibold transition-all shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2">
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
+        Yes, mark as complete
+      </button>
+      <button onclick="draftAndExit()" class="w-full px-4 py-3 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-sm font-semibold transition-all flex items-center justify-center gap-2">
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
+        No, save as draft
+      </button>
+      <button onclick="closeExitModal()" class="w-full px-4 py-2 text-slate-500 hover:text-slate-700 text-sm font-medium transition">
+        Cancel
+      </button>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -135,6 +241,7 @@
   const gene = "{{ gene }}";
   
   const loader = document.getElementById('loading-indicator');
+  const saveIndicator = document.getElementById('save-indicator');
   const msgEl = document.getElementById('gt-messages');
   const seqContainer = document.getElementById('sequence-container');
   const modeIndicator = document.getElementById('mode-indicator');
@@ -142,7 +249,9 @@
   
   const VIEWPORT_BP = 500;
   let currentState = null;
-  let showAA = false;
+  let showOtherFrames = false;
+  let isExiting = false;
+  let saveTimeout = null;
 
   const CODON_TABLE = {
       'ATA':'I', 'ATC':'I', 'ATT':'I', 'ATG':'M',
@@ -163,8 +272,8 @@
       'TGC':'C', 'TGT':'C', 'TGA':'*', 'TGG':'W',
   };
 
-  function toggleAA() {
-      showAA = !showAA;
+  function toggleOtherFrames() {
+      showOtherFrames = !showOtherFrames;
       renderSequence();
   }
 
@@ -221,6 +330,8 @@
       
       if (result.state && result.state.status !== "closed") {
          renderState(result.state);
+         // Autosave in the background after each action
+         triggerAutosave(result.state);
       }
     } catch (e) {
       console.error(e);
@@ -237,25 +348,97 @@
   }
 
   function undoAction() {
-      // Ctrl+Z in the Perl backend
       sendAction('ctrlz');
   }
-  
-  async function saveAndQuit() {
-     if (!confirm(`Mark ${gene} as complete and save changes?`)) return;
-     loader.classList.remove('hidden');
-     await sendAction("q");
-     
-     const data = new FormData();
-     data.append('session_id', sessionId);
-     data.append('gene', gene);
-     data.append('save_completed', 'true');
-     
-     try {
-         await fetch(`/projects/${project}/genetuner/close`, { method: 'POST', body: data });
-     } catch(e) { console.error(e); }
-     
-     window.location.href = `/projects/${project}/genetuner/auto`;
+
+  // ===== Autosave =====
+  function triggerAutosave(state) {
+      // Debounce: wait 300ms after last action before saving
+      if (saveTimeout) clearTimeout(saveTimeout);
+      saveTimeout = setTimeout(() => {
+          doAutosave(state);
+      }, 300);
+  }
+
+  async function doAutosave(state) {
+      if (!sessionId || !state) return;
+      try {
+          const data = new FormData();
+          data.append('session_id', sessionId);
+          data.append('gene', gene);
+          data.append('exon_state', JSON.stringify({
+              exons: state.exons,
+              current_position: state.current_position,
+              current_exon: state.current_exon,
+              step: state.step,
+          }));
+          
+          await fetch(`/projects/${project}/genetuner/autosave`, {
+              method: 'POST',
+              body: data
+          });
+          
+          // Flash "Saved" indicator
+          saveIndicator.classList.remove('hidden');
+          setTimeout(() => saveIndicator.classList.add('hidden'), 1500);
+      } catch (e) {
+          console.error('Autosave failed:', e);
+      }
+  }
+
+  // ===== Exit Flow =====
+  function exitGenetuner() {
+      document.getElementById('exit-gene-name').textContent = gene;
+      document.getElementById('exit-modal').classList.remove('hidden');
+  }
+
+  function closeExitModal() {
+      document.getElementById('exit-modal').classList.add('hidden');
+  }
+
+  async function completeAndExit() {
+      isExiting = true;
+      closeExitModal();
+      loader.classList.remove('hidden');
+      
+      // Tell Perl to save (q command runs set_splice_frames + savegene)
+      await sendAction("q");
+      
+      // Close session and mark as complete
+      const data = new FormData();
+      data.append('session_id', sessionId);
+      data.append('gene', gene);
+      data.append('completed', 'true');
+      
+      try {
+          await fetch(`/projects/${project}/genetuner/close`, { method: 'POST', body: data });
+      } catch(e) { console.error(e); }
+      
+      // Navigate to auto-select next gene
+      window.location.href = `/projects/${project}/genetuner/auto`;
+  }
+
+  async function draftAndExit() {
+      isExiting = true;
+      closeExitModal();
+      loader.classList.remove('hidden');
+      
+      // Do a final autosave
+      if (currentState) {
+          await doAutosave(currentState);
+      }
+      
+      // Close session without marking complete
+      const data = new FormData();
+      data.append('session_id', sessionId);
+      data.append('gene', gene);
+      data.append('completed', 'false');
+      
+      try {
+          await fetch(`/projects/${project}/genetuner/close`, { method: 'POST', body: data });
+      } catch(e) { console.error(e); }
+      
+      window.location.href = '/';
   }
   
   // ===== Rendering =====
@@ -280,11 +463,61 @@
 
     // Position display
     if (state.current_position !== undefined) {
-        const bioPos = realpos(state.current_position);
-        posDisplay.textContent = `Pos: ${bioPos} (internal: ${state.current_position})`;
+        const bioPos = state.current_real_position !== undefined
+            ? state.current_real_position
+            : realpos(state.current_position);
+
+        // Find if cursor is on a tblastn hit
+        let queryInfo = '';
+        const tblastnHits = state.tblastn_hits || [];
+        for (const hit of tblastnHits) {
+            if (state.current_position >= hit.from && state.current_position <= hit.to && hit.query_from != null) {
+                const hitSpan = hit.to - hit.from;
+                const relPos = state.current_position - hit.from;
+                const qPos = hitSpan > 0
+                    ? Math.round(hit.query_from + (relPos / hitSpan) * (hit.query_to - hit.query_from))
+                    : hit.query_from;
+                queryInfo = ` | Q:${hit.query_from}-${hit.query_to} (~AA ${qPos})`;
+                break;
+            }
+        }
+
+        posDisplay.textContent = `Pos: ${bioPos}${queryInfo}`;
     }
 
     renderSequence();
+  }
+
+  /**
+   * Determine the "aligned" reading frame for a given internal position.
+   * This is the frame where exon.from % 3 matches, so the translation
+   * aligns with the exon's coding sequence.
+   * Between exons, we carry the frame from the most recent upstream exon.
+   */
+  function getAlignedFrame(internalPos, exons) {
+      if (!exons || exons.length === 0) return 0;
+      
+      // Find the exon this position is inside, or the nearest upstream exon
+      let bestExon = null;
+      for (const ex of exons) {
+          if (internalPos >= ex.from && internalPos <= ex.to) {
+              bestExon = ex;
+              break;
+          }
+          if (ex.from <= internalPos) {
+              if (!bestExon || ex.from > bestExon.from) {
+                  bestExon = ex;
+              }
+          }
+      }
+      
+      if (bestExon) {
+          return bestExon.from % 3;
+      }
+      
+      // If before all exons, use the first exon's frame
+      const sorted = [...exons].sort((a, b) => a.from - b.from);
+      return sorted[0].from % 3;
   }
 
   function renderSequence() {
@@ -313,24 +546,36 @@
       const tblastnHits = currentState.tblastn_hits || [];
       
       // Compute 3-frame translations for the visible window
-      let frames = [[], [], []];
-      if (showAA) {
-          for (let f = 0; f < 3; f++) {
-              for (let i = 0; i < slice.length; i++) {
-                  const globalIdx = startIdx + i;
-                  // Only show amino acid at the first base of each codon in this frame
-                  if ((globalIdx % 3) === f && globalIdx + 2 < seqLen) {
-                      const codon = fullUpper.substr(globalIdx, 3);
-                      frames[f][i] = CODON_TABLE[codon] || 'X';
-                  } else {
-                      frames[f][i] = '';
-                  }
+      let alignedFrameAAs = [];
+      let otherFrameAAs = [[], []];
+      
+      for (let i = 0; i < slice.length; i++) {
+          const globalIdx = startIdx + i;
+          const alignedFrame = getAlignedFrame(globalIdx, exons);
+          
+          // Aligned frame — always shown
+          if ((globalIdx % 3) === alignedFrame && globalIdx + 2 < seqLen) {
+              const codon = fullUpper.substr(globalIdx, 3);
+              alignedFrameAAs[i] = CODON_TABLE[codon] || 'X';
+          } else {
+              alignedFrameAAs[i] = '';
+          }
+          
+          // Other two frames — behind toggle
+          const otherFrames = [0, 1, 2].filter(f => f !== alignedFrame);
+          for (let oi = 0; oi < 2; oi++) {
+              const f = otherFrames[oi];
+              if ((globalIdx % 3) === f && globalIdx + 2 < seqLen) {
+                  const codon = fullUpper.substr(globalIdx, 3);
+                  otherFrameAAs[oi][i] = CODON_TABLE[codon] || 'X';
+              } else {
+                  otherFrameAAs[oi][i] = '';
               }
           }
       }
       
-      const aaVis = showAA ? '' : 'display:none;';
-      const frameColors = ['text-amber-400', 'text-lime-400', 'text-cyan-400'];
+      const otherVis = showOtherFrames ? '' : 'display:none;';
+      const otherColors = ['text-lime-400/60', 'text-cyan-400/60'];
       
       let html = '';
       for (let i = 0; i < slice.length; i++) {
@@ -355,9 +600,11 @@
               }
           }
           
+          let hitQueryInfo = null;
           for (const hit of tblastnHits) {
               if (internalPos >= hit.from && internalPos <= hit.to) {
                   isTblastnHit = true;
+                  hitQueryInfo = hit;
                   break;
               }
           }
@@ -369,45 +616,89 @@
           let extraClass = '';
           
           if (isActiveExon) {
-              // Active exon: bright blue with glow
               bgStyle = 'background:#2563eb; box-shadow: 0 0 8px 2px rgba(59,130,246,0.6);';
               textClass = 'text-white font-bold';
           } else if (isOtherExon) {
               if (activeExonIdx === -1 || activeExonIdx === undefined || activeExonIdx === null) {
-                  // No active exon selected — show all exons in bright blue
                   bgStyle = 'background:#2563eb; box-shadow: 0 0 6px 1px rgba(59,130,246,0.4);';
                   textClass = 'text-white font-bold';
               } else {
-                  // There IS an active exon, so show others in a distinct darker shade
                   bgStyle = 'background:#1e40af;';
                   textClass = 'text-blue-200';
               }
           }
           
-          if (isTblastnHit) {
+          if (isTblastnHit && hitQueryInfo) {
+              // Compare query_seq vs template_seq at this position to decide color
+              const hitOffset = internalPos - hitQueryInfo.from;
+              const qSeq = hitQueryInfo.query_seq || '';
+              const tSeq = hitQueryInfo.template_seq || '';
+              // query_seq/template_seq are codon-level (every 3 nt → 1 AA)
+              // But they are stored as protein strings. We match by AA index (hitOffset / 3 rounded down)
+              // For a per-nucleotide comparison we use per-AA: every 3 nts map to one query char
+              const aaIdx = Math.floor(hitOffset / 3);
+              const qChar = qSeq[aaIdx] || '';
+              const tChar = tSeq[aaIdx] || '';
+              // Green = match or both non-gap/non-space, Red = clear mismatch (different non-gap chars)
+              const isMatch = qChar && tChar && qChar !== '-' && tChar !== '-' && qChar.toUpperCase() === tChar.toUpperCase();
+              const isMismatch = qChar && tChar && qChar !== '-' && tChar !== '-' && qChar.toUpperCase() !== tChar.toUpperCase();
+              if (isMismatch) {
+                  borderClass = 'border-b-[3px] border-red-400';
+              } else if (isMatch) {
+                  borderClass = 'border-b-[3px] border-emerald-400';
+              } else {
+                  // Gap or unknown — use amber
+                  borderClass = 'border-b-[3px] border-amber-400';
+              }
+          } else if (isTblastnHit) {
               borderClass = 'border-b-[3px] border-emerald-400';
           }
-          
+
           if (isCursor) {
-              extraClass = 'ring-2 ring-red-500 ring-inset z-10';
+              extraClass = 'ring-2 ring-white/70 ring-inset z-10';
           }
           
-          // Ruler tick every 10 internal positions
+          // Ruler tick: fire when bioPos is a multiple of 10 — placed ABOVE the sequence
           let rulerTick = '';
-          if (internalPos % 10 === 0) {
-              rulerTick = `<div class="absolute -bottom-4 left-1/2 -translate-x-1/2 text-[8px] text-slate-500 font-bold whitespace-nowrap">${bioPos}</div>`;
+          if (bioPos % 10 === 0) {
+              rulerTick = `<div class="absolute -top-3 left-1/2 -translate-x-1/2 text-[8px] text-slate-500 font-bold whitespace-nowrap pointer-events-none">${bioPos}</div>`;
           }
           
-          // Amino acid rows
-          let aaHtml = '';
-          for (let f = 0; f < 3; f++) {
-              const aa = (showAA && frames[f][i]) ? frames[f][i] : '\u00A0';
+          // Aligned frame amino acid (always visible, bright amber)
+          const alignedAA = alignedFrameAAs[i] || '\u00A0';
+          const isAlignedStop = (alignedAA === '*');
+          const alignedClass = isAlignedStop ? 'text-red-400 font-black' : 'text-amber-400';
+          let aaHtml = `<div class="aa-row ${alignedClass} text-[10px] font-bold font-mono leading-none h-3">${alignedAA}</div>`;
+          
+          // Other frames (behind toggle)
+          for (let oi = 0; oi < 2; oi++) {
+              const aa = (showOtherFrames && otherFrameAAs[oi][i]) ? otherFrameAAs[oi][i] : '\u00A0';
               const isStop = (aa === '*');
-              const aaClass = isStop ? 'text-red-400 font-black' : frameColors[f];
-              aaHtml += `<div class="aa-row ${aaClass} text-[10px] font-bold font-mono leading-none h-3" style="${aaVis}">${aa}</div>`;
+              const aaClass = isStop ? 'text-red-400 font-black' : otherColors[oi];
+              aaHtml += `<div class="aa-row ${aaClass} text-[10px] font-bold font-mono leading-none h-3" style="${otherVis}">${aa}</div>`;
           }
 
-          html += `<div class="inline-flex flex-col items-center relative pb-5 cursor-crosshair hover:brightness-125 transition-all" style="width:14px;" data-internal="${internalPos}" data-bio="${bioPos}" title="Bio: ${bioPos}">` +
+          // Build tooltip with query position if in a tblastn hit
+          let titleAttr = `Bio: ${bioPos}`;
+          if (hitQueryInfo && hitQueryInfo.query_from != null) {
+              // Interpolate query position within the hit
+              const hitSpan = hitQueryInfo.to - hitQueryInfo.from;
+              const querySpan = hitQueryInfo.query_to - hitQueryInfo.query_from;
+              const relPos = internalPos - hitQueryInfo.from;
+              const qPos = hitSpan > 0
+                  ? Math.round(hitQueryInfo.query_from + (relPos / hitSpan) * querySpan)
+                  : hitQueryInfo.query_from;
+              titleAttr = `Bio: ${bioPos} | Query AA: ~${qPos}`;
+          }
+
+          // Show query label at start of each tblastn hit
+          let queryLabel = '';
+          if (hitQueryInfo && internalPos === hitQueryInfo.from && hitQueryInfo.query_from != null) {
+              queryLabel = `<div class="absolute -top-4 left-0 text-[8px] text-emerald-400 font-bold font-mono whitespace-nowrap z-20">Q:${hitQueryInfo.query_from}-${hitQueryInfo.query_to}</div>`;
+          }
+
+          html += `<div class="inline-flex flex-col items-center relative pb-5 cursor-crosshair hover:brightness-125 transition-all" style="width:14px;" data-internal="${internalPos}" data-bio="${bioPos}" title="${titleAttr}">` +
+                  queryLabel +
                   aaHtml +
                   `<div class="w-full flex items-center justify-center text-[14px] font-mono leading-none ${textClass} ${borderClass} ${extraClass} rounded-[2px]" style="height:22px; ${bgStyle}">${base}</div>` +
                   rulerTick +
@@ -426,88 +717,94 @@
   // ===== Drag and Drop for Exon Boundaries =====
   let isDragging = false;
   let dragStartInternal = null;
+  let activeDragMode = null; // '5prime' or '3prime'
 
   seqContainer.addEventListener('mousedown', (e) => {
       const el = e.target.closest('[data-internal]');
       if (!el) return;
-      isDragging = true;
-      dragStartInternal = parseInt(el.getAttribute('data-internal'));
-      clearDragHighlight();
+      
+      const clickPos = parseInt(el.getAttribute('data-internal'));
+      if (!currentState || !currentState.exons) return;
+      
+      // Find the closest exon boundary
+      let minDistance = Infinity;
+      let closestEdge = null;
+      
+      for (const ex of currentState.exons) {
+          const distFrom = Math.abs(ex.from - clickPos);
+          const distTo = Math.abs(ex.to - clickPos);
+          
+          if (distFrom < minDistance) {
+              minDistance = distFrom;
+              closestEdge = '5prime';
+          }
+          if (distTo < minDistance) {
+              minDistance = distTo;
+              closestEdge = '3prime';
+          }
+      }
+      
+      // If within 20 nucleotides of a boundary, we activate drag mode
+      if (minDistance <= 20) {
+          isDragging = true;
+          dragStartInternal = clickPos;
+          activeDragMode = closestEdge;
+          clearDragHighlight();
+      }
   });
 
   seqContainer.addEventListener('mousemove', (e) => {
       if (!isDragging) return;
       const el = e.target.closest('[data-internal]');
       if (!el) return;
-      const current = parseInt(el.getAttribute('data-internal'));
-      applyDragHighlight(Math.min(dragStartInternal, current), Math.max(dragStartInternal, current));
+      
+      clearDragHighlight();
+      el.classList.add('ring-2', 'ring-blue-500', 'ring-inset', 'drag-cursor');
   });
 
   seqContainer.addEventListener('mouseup', async (e) => {
       if (!isDragging) return;
       isDragging = false;
       const el = e.target.closest('[data-internal]');
+      clearDragHighlight();
+
       if (!el) return;
       const endInternal = parseInt(el.getAttribute('data-internal'));
       
-      const leftInternal = Math.min(dragStartInternal, endInternal);
-      const rightInternal = Math.max(dragStartInternal, endInternal);
+      // Convert to biological coordinates
+      const endBio = realpos(endInternal);
       
-      if (rightInternal - leftInternal < 3) {
-          // Too small a selection, just clear
-          clearDragHighlight();
-          return;
+      loader.classList.remove('hidden');
+      
+      // If in exon editing mode (step 3), exit first
+      if (currentState && currentState.step === 3) {
+          await sendAction(' ');
       }
       
-      // Convert to biological coordinates for display
-      const leftBio = realpos(leftInternal);
-      const rightBio = realpos(rightInternal);
-      const displayLeft = Math.min(leftBio, rightBio);
-      const displayRight = Math.max(leftBio, rightBio);
+      // Move cursor to drop position
+      await sendAction(`ctrlg:${endBio}`);
       
-      if (confirm(`Set exon boundaries: ${displayLeft} → ${displayRight} (${rightInternal - leftInternal + 1} bases)?`)) {
-          loader.classList.remove('hidden');
-          
-          // If in exon editing mode (step 3), exit first
-          if (currentState && currentState.step === 3) {
-              await sendAction(' ');
-          }
-          
-          // Move cursor to left boundary → set 5' split (z)
-          await sendAction(`ctrlg:${leftBio}`);
+      // Execute the respective boundary setting action
+      if (activeDragMode === '5prime') {
           await sendAction('z');
-          
-          // Move cursor to right boundary → set 3' split (x)
-          await sendAction(`ctrlg:${rightBio}`);
+      } else if (activeDragMode === '3prime') {
           await sendAction('x');
       }
       
-      clearDragHighlight();
+      activeDragMode = null;
   });
 
-  function applyDragHighlight(startInt, endInt) {
-      seqContainer.querySelectorAll('[data-internal]').forEach(el => {
-          const pos = parseInt(el.getAttribute('data-internal'));
-          if (pos >= startInt && pos <= endInt) {
-              el.firstElementChild.classList.add('bg-blue-500', 'bg-opacity-40');
-              el.classList.add('ring-1', 'ring-blue-400', 'ring-inset');
-          } else {
-              el.firstElementChild.classList.remove('bg-blue-500', 'bg-opacity-40');
-              el.classList.remove('ring-1', 'ring-blue-400', 'ring-inset');
-          }
-      });
-  }
-
   function clearDragHighlight() {
-      seqContainer.querySelectorAll('.ring-blue-400').forEach(el => {
-          el.firstElementChild.classList.remove('bg-blue-500', 'bg-opacity-40');
-          el.classList.remove('ring-1', 'ring-blue-400', 'ring-inset');
+      seqContainer.querySelectorAll('.drag-cursor').forEach(el => {
+          el.classList.remove('ring-2', 'ring-blue-500', 'ring-inset', 'drag-cursor');
       });
   }
 
   // ===== Keyboard shortcuts =====
   document.addEventListener('keydown', (e) => {
      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+     // Don't handle keys when modal is open
+     if (!document.getElementById('exit-modal').classList.contains('hidden')) return;
      
      const keyMap = {
         'ArrowLeft': 'kl',
@@ -519,25 +816,74 @@
         'x': 'x',
         'a': 'a',
         'o': 'o',
-        'p': 'p'
+        'p': 'p',
+        'm': 'm',
+        'k': 'k',
+        'l': 'l',
+        ',': ',',
+        '.': '.',
+        'd': 'd',
+        'e': 'e',
+        'r': 'r',
+        's': 's',
+        'h': 'h',
+        'y': 'y',
+        '<': '<',
+        '>': '>',
+        'F2': 'k2',
+        'F3': 'k3',
      };
      
-     if (e.ctrlKey && e.key === 'z') {
+     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         undoAction();
-     } else if (keyMap[e.key]) {
+     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setNucleotideSearch();
+     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setPeptideSearch();
+     } else if (keyMap[e.key] && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         sendAction(keyMap[e.key]);
-     } else if (e.key === 'q') {
-        saveAndQuit();
+     } else if (e.key === 'q' && !e.ctrlKey && !e.metaKey) {
+        exitGenetuner();
      }
   });
 
+  function toggleAdvanced() {
+      const panel = document.getElementById('advanced-panel');
+      const chevron = document.getElementById('advanced-chevron');
+      panel.classList.toggle('hidden');
+      chevron.style.transform = panel.classList.contains('hidden') ? '' : 'rotate(180deg)';
+  }
+
+  function setNucleotideSearch() {
+      const pattern = prompt('Enter nucleotide pattern (Perl regex, e.g. ATG, [AC]TG):');
+      if (pattern === null) return;
+      const display = document.getElementById('search-pattern-display');
+      display.textContent = `Nucleotide: ${pattern}`;
+      display.classList.remove('hidden');
+      sendAction(`ctrlf:${pattern}`);
+  }
+
+  function setPeptideSearch() {
+      const pattern = prompt('Enter peptide pattern (Perl regex, e.g. R.C, [LI]P):');
+      if (pattern === null) return;
+      const display = document.getElementById('search-pattern-display');
+      display.textContent = `Peptide: ${pattern}`;
+      display.classList.remove('hidden');
+      sendAction(`ctrlb:${pattern}`);
+  }
+
   // ===== Cleanup on page leave =====
   window.addEventListener("beforeunload", (e) => {
-     if (sessionId && !e.defaultPrevented) {
+     if (sessionId && !isExiting) {
+        // Send a beacon to close the session as draft (autosave was already done)
         const data = new FormData();
         data.append('session_id', sessionId);
+        data.append('gene', gene);
+        data.append('completed', 'false');
         navigator.sendBeacon(`/projects/${project}/genetuner/close`, data);
      }
   });

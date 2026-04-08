@@ -9,9 +9,44 @@
     <div class="flex items-start justify-between gap-4">
       <div>
         <h2 class="text-lg font-semibold">BSniffer current state</h2>
-        <p class="mt-1 text-sm text-muted">
+        <p class="mt-1 text-sm text-muted mb-4">
           This view mirrors the current state of BSniffer for the loaded project.
         </p>
+
+        <!-- Gene Search / Navigation Dropdown -->
+        <div class="relative w-80" id="gene-selector">
+          <label class="block text-xs font-semibold uppercase tracking-wide text-muted mb-1">Navigate Genes</label>
+          <input type="text" id="geneSearch"
+            class="w-full rounded-lg border border-line px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+            placeholder="Search genes…"
+            onclick="toggleGeneList()"
+            oninput="filterGenes()"
+            autocomplete="off" />
+          <div id="geneDropdown" class="absolute z-10 hidden mt-1 w-full max-h-64 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg">
+            {% for gene in all_genes %}
+              {% set passed = gene.status == 'skipped' or gene.status == 'accepted' %}
+              {% if passed %}
+              <div class="gene-item flex justify-between items-center px-4 py-2 text-sm border-b border-slate-50 text-slate-400 bg-slate-50/50 cursor-not-allowed opacity-60"
+                   data-name="{{ gene.name|lower }}">
+                <span>{{ gene.name }}</span>
+                <span class="text-[10px] tracking-wider uppercase font-semibold">{{ gene.status }}</span>
+              </div>
+              {% else %}
+              <form method="post" action="/projects/{{ project_name }}.gt/bsniffer-load-gene"
+                    class="gene-item block border-b border-slate-50 last:border-0"
+                    data-name="{{ gene.name|lower }}">
+                <input type="hidden" name="gene_name" value="{{ gene.name }}">
+                <button type="submit"
+                  class="w-full text-left flex justify-between items-center px-4 py-2 text-sm transition-colors
+                  {% if gene.name == gene_name %}bg-blue-50 text-blue-700 font-semibold{% else %}text-slate-700 hover:bg-slate-50 font-medium{% endif %}">
+                  <span>{{ gene.name }}</span>
+                  {% if gene.name == gene_name %}<span class="text-[10px] bg-blue-100 text-blue-700 px-2 rounded-full">current</span>{% endif %}
+                </button>
+              </form>
+              {% endif %}
+            {% endfor %}
+          </div>
+        </div>
       </div>
 
       <div class="flex items-center gap-2">
@@ -66,8 +101,8 @@
           <h3 class="text-base font-semibold text-slate-900">BSniffer actions</h3>
           <p class="mt-1 text-sm text-muted">Advance the live terminal session without restarting it.</p>
         </div>
-        <div class="rounded-full border border-line bg-white px-3 py-1 text-xs font-medium text-muted">
-          Live session
+        <div class="rounded-full border border-green-200 bg-green-50 px-3 py-1 text-xs font-medium text-green-700">
+          ● Live: {{ gene_name }}
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -152,4 +187,25 @@
   </div>
 
 </div>
+
+<script>
+  function toggleGeneList() {
+    document.getElementById('geneDropdown').classList.toggle('hidden');
+  }
+
+  function filterGenes() {
+    const input = document.getElementById('geneSearch').value.toLowerCase();
+    document.querySelectorAll('.gene-item').forEach(item => {
+      const name = item.getAttribute('data-name') || '';
+      item.style.display = name.includes(input) ? '' : 'none';
+    });
+    document.getElementById('geneDropdown').classList.remove('hidden');
+  }
+
+  document.addEventListener('click', function(event) {
+    if (!document.getElementById('gene-selector').contains(event.target)) {
+      document.getElementById('geneDropdown').classList.add('hidden');
+    }
+  });
+</script>
 {% endblock %}

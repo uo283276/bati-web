@@ -12,6 +12,10 @@ from ..services.bati_runner import (
     send_genetuner_action,
     stop_genetuner_session
 )
+from ..services.project_state_service import (
+    save_genetuner_draft,
+    clear_genetuner_draft,
+)
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
@@ -36,10 +40,23 @@ def genetuner_auto_select(
         with open(json_path, "r") as f:
             data = json.load(f)
             genes = data.get("genes", {})
+
+            # Priority 1: genes with a draft (user started but didn't complete)
             for gene_name, info in genes.items():
-                if info.get("ready_for_genetuner") and not info.get("genetuner_completed"):
+                if (
+                    info.get("ready_for_genetuner")
+                    and not info.get("genetuner_completed")
+                    and info.get("genetuner_draft")
+                ):
                     selected_gene = gene_name
                     break
+
+            # Priority 2: any gene ready but not completed
+            if not selected_gene:
+                for gene_name, info in genes.items():
+                    if info.get("ready_for_genetuner") and not info.get("genetuner_completed"):
+                        selected_gene = gene_name
+                        break
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Could not read project JSON: {exc}")
     
@@ -87,6 +104,7 @@ def genetuner_start(
 
     return JSONResponse(content={"session_id": session_id, "state": json.loads(initial_json)})
 
+
 @router.post("/projects/{gt_filename}/genetuner/action")
 def genetuner_action(
     gt_filename: str,
@@ -107,24 +125,55 @@ def genetuner_action(
 
     return JSONResponse(content={"session_id": session_id, "state": payload})
 
+
+@router.post("/projects/{gt_filename}/genetuner/autosave")
+def genetuner_autosave(
+    gt_filename: str,
+    session_id: str = Form(...),
+    gene: str = Form(...),
+    exon_state: str = Form(...),
+):
+    """Persist current exon state as a draft so the user can resume later."""
+    project_name = _project_name_from_gt_filename(gt_filename)
+    try:
+        draft = json.loads(exon_state)
+    except json.JSONDecodeError:
+        draft = {"raw": exon_state}
+
+    save_genetuner_draft(project_name, gene, draft)
+    return JSONResponse(content={"status": "saved"})
+
+
 @router.post("/projects/{gt_filename}/genetuner/close")
 def genetuner_close(
     gt_filename: str,
     session_id: str = Form(...),
     gene: str = Form(None),
-    save_completed: str = Form("false"),
+    completed: str = Form("false"),
 ):
+    """Close a GeneTuner session.
+
+    If completed=true, mark the gene as done and clear the draft.
+    If completed=false, just close the session (draft was already autosaved).
+    """
+    project_name = _project_name_from_gt_filename(gt_filename)
+
+    # Always stop the backend process
     stop_genetuner_session(session_id)
-    if gene and save_completed.lower() == "true":
-        project_name = _project_name_from_gt_filename(gt_filename)
+
+    if gene:
         json_path = os.path.join("workspace", "projects", f"{project_name}.json")
         try:
-             with open(json_path, "r") as f:
-                 data = json.load(f)
-             if "genes" in data and gene in data["genes"]:
-                 data["genes"][gene]["genetuner_completed"] = True
-             with open(json_path, "w") as f:
-                 json.dump(data, f, indent=2)
-        except Exception as e:
-             pass
+            with open(json_path, "r") as f:
+                data = json.load(f)
+            if "genes" in data and gene in data["genes"]:
+                if completed.lower() == "true":
+                    data["genes"][gene]["genetuner_completed"] = True
+                    data["genes"][gene].pop("genetuner_draft", None)
+                # If not completed, the draft stays as-is (already autosaved)
+            with open(json_path, "w") as f:
+                json.dump(data, f, indent=2)
+        except Exception:
+            pass
+
     return JSONResponse(content={"status": "closed"})

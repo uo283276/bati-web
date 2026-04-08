@@ -122,6 +122,35 @@ def mark_gene_skipped(project_name: str, gene_name: str) -> None:
     _write_project_state(project_name, data)
 
 
+def get_all_bsniffer_genes(project_name: str) -> list[dict[str, Any]]:
+    """
+    Returns a list of all genes for the project to display in BSniffer,
+    including their name and status ('pending', 'accepted', 'skipped').  
+    """
+    from .gt_service import get_tbn_dir
+    import glob
+    data = _ensure_project_state(project_name)
+    genes_state = data.get("genes", {})
+    tbn_dir = get_tbn_dir(project_name)
+    
+    gene_list = []
+    if os.path.exists(tbn_dir):
+        for tbn_file in glob.glob(os.path.join(tbn_dir, "*.tbn")):
+            basename = os.path.basename(tbn_file)
+            gene_name = basename[:-4]
+            state = genes_state.get(gene_name, {})
+            status = state.get("status", "pending")
+            
+            gene_list.append({
+                "name": gene_name,
+                "status": status,
+            })
+            
+    # Sort alphabetically for easier navigation
+    gene_list.sort(key=lambda x: x["name"])
+    return gene_list
+
+
 def list_genes_ready_for_genetuner(project_name: str) -> list[str]:
     data = _ensure_project_state(project_name)
 
@@ -130,3 +159,23 @@ def list_genes_ready_for_genetuner(project_name: str) -> list[str]:
         g for g, v in genes.items()
         if v.get("ready_for_genetuner")
     ]
+def save_genetuner_draft(project_name: str, gene_name: str, draft_state: dict[str, Any]) -> None:
+    """Persist a GeneTuner draft so the user can resume later."""
+    data = _ensure_project_state(project_name)
+    data.setdefault("genes", {})
+
+    gene = data["genes"].get(gene_name)
+    if not gene or not isinstance(gene, dict):
+        return
+
+    gene["genetuner_draft"] = draft_state
+    _write_project_state(project_name, data)
+
+
+def clear_genetuner_draft(project_name: str, gene_name: str) -> None:
+    """Remove the draft after marking the gene as complete."""
+    data = _ensure_project_state(project_name)
+    gene = data.get("genes", {}).get(gene_name)
+    if gene and isinstance(gene, dict):
+        gene.pop("genetuner_draft", None)
+        _write_project_state(project_name, data)

@@ -12,10 +12,8 @@
           Load TBEX, inspect runs, and open the BSniffer-style viewer.
         </p>
       </div>
-      <a
-        href="/projects/new"
-        class="inline-flex items-center rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-      >
+      <a href="/projects/new"
+        class="inline-flex items-center rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
         Create project
       </a>
     </div>
@@ -27,48 +25,42 @@
     </div>
 
     {% if projects %}
-      <div class="divide-y divide-line">
-        {% for p in projects %}
-          <div class="px-6 py-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <div>
-              <div class="font-medium">{{ p }}</div>
-              <div class="text-sm text-muted">Project file under <code>workspace/projects/</code></div>
-            </div>
+    <div class="divide-y divide-line">
+      {% for p in projects %}
+      <div class="px-6 py-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <div>
+          <div class="font-medium">{{ p }}</div>
+          <div class="text-sm text-muted">Project file under <code>workspace/projects/</code></div>
+        </div>
 
-            <div class="flex flex-wrap items-center gap-2">
-              <form action="/projects/{{ p }}/tbex-load" method="post" class="inline">
-                <button
-                  type="submit"
-                  class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50"
-                >
-                  TBEX load
-                </button>
-              </form>
+        <div class="flex flex-wrap items-center gap-2">
+          <form action="/projects/{{ p }}/tbex-load" method="post" class="inline">
+            <button type="submit"
+              class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50">
+              TBEX load
+            </button>
+          </form>
 
-              <form action="/projects/{{ p }}/bsniffer-load" method="post" class="inline">
-              <button
-                type="submit"
-                class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50"
-              >
-                BSniffer load
-              </button>
-            </form>
-            <form action="/projects/{{ p }}/genetuner/auto" method="get" class="inline">
-              <button
-                type="submit"
-                class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50"
-              >
-                Launch GeneTuner
-              </button>
-            </form>
-            </div>
-          </div>
-        {% endfor %}
+          <form action="/projects/{{ p }}/bsniffer-load" method="post" class="inline">
+            <button type="submit"
+              class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50">
+              BSniffer load
+            </button>
+          </form>
+          <form action="/projects/{{ p }}/genetuner/auto" method="get" class="inline">
+            <button type="submit"
+              class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50">
+              Launch GeneTuner
+            </button>
+          </form>
+        </div>
       </div>
+      {% endfor %}
+    </div>
     {% else %}
-      <div class="px-6 py-8 text-sm text-muted">
-        No projects found.
-      </div>
+    <div class="px-6 py-8 text-sm text-muted">
+      No projects found.
+    </div>
     {% endif %}
   </div>
 
@@ -79,19 +71,15 @@
 
       <div class="mt-4 flex flex-wrap gap-2">
         <form action="/docker-test" method="post" class="inline">
-          <button
-            type="submit"
-            class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50"
-          >
+          <button type="submit"
+            class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50">
             Docker test
           </button>
         </form>
 
         <form action="/bati-test" method="post" class="inline">
-          <button
-            type="submit"
-            class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50"
-          >
+          <button type="submit"
+            class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50">
             BATI test
           </button>
         </form>
@@ -101,8 +89,7 @@
     <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
       <h3 class="text-base font-semibold">Design note</h3>
       <p class="mt-1 text-sm text-muted">
-        The UI is still minimal. The next step is turning the BSniffer viewer into
-        a proper interactive alignment browser instead of plain text.
+        The UI is still in development, with major testing and bug checking pending.
       </p>
     </div>
   </div>

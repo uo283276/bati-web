@@ -91,6 +91,8 @@ def _render_bsniffer_loading(request: Request, project_name: str, session_id: st
     )
 
 
+from ..services.project_state_service import mark_gene_skipped, record_bsniffer_acceptance, get_all_bsniffer_genes
+
 def _build_bsniffer_view_context(project_name: str, session_id: str, stdout: str) -> dict[str, object] | None:
     state = _parse_bsniffer_stdout(stdout)
     gene_name = state["gene"]
@@ -100,7 +102,11 @@ def _build_bsniffer_view_context(project_name: str, session_id: str, stdout: str
 
     tbn_path = _get_bsniffer_gene_tbn_path(project_name, gene_name)
     if not os.path.exists(tbn_path):
-        raise HTTPException(status_code=404, detail=f"Expected gene TBN not found: {tbn_path}")
+        tbn_content = f"TBN file not found: {tbn_path}"
+    else:
+        tbn_content = _read_text_file(tbn_path)
+
+    all_genes = get_all_bsniffer_genes(project_name)
 
     return {
         "project_name": project_name,
@@ -110,7 +116,8 @@ def _build_bsniffer_view_context(project_name: str, session_id: str, stdout: str
         "combination": state["combination"],
         "raw_score": state["raw_score"],
         "combination_hits": state["combination_hits"],
-        "tbn_content": _read_text_file(tbn_path),
+        "tbn_content": tbn_content,
+        "all_genes": all_genes,
     }
 
 
@@ -124,6 +131,24 @@ def bsniffer_load(gt_filename: str):
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"BSniffer execution error: {e}")
+
+    return RedirectResponse(
+        url=f"/projects/{project_name}/bsniffer/view?session_id={session_id}",
+        status_code=303,
+    )
+
+
+@router.post("/projects/{gt_filename}/bsniffer-load-gene")
+def bsniffer_load_gene(gt_filename: str, gene_name: str = Form(...)):
+    """Start a fresh BSniffer session targeting a specific gene directly."""
+    project_name = _project_name_from_gt_filename(gt_filename)
+
+    try:
+        session_id, _ = start_bsniffer_session(project_name, gt_filename, gene_name=gene_name)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"BSniffer execution error for gene '{gene_name}': {e}")
 
     return RedirectResponse(
         url=f"/projects/{project_name}/bsniffer/view?session_id={session_id}",
