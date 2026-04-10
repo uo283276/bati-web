@@ -3,8 +3,12 @@ Persistent BATI container management.
 
 Purpose
 -------
-Manage a single long-lived BATI container for the mounted user workspace.
-All BATI tools should run inside this container via `docker exec`.
+Manage long-lived BATI containers for user workspaces.
+All BATI tools run inside containers via `docker exec`.
+
+With per-project workspace roots, containers are now organized per workspace_root.
+Each workspace_root can have multiple projects; they share a container.
+External folders are mounted on-demand based on project metadata.
 """
 
 from __future__ import annotations
@@ -12,13 +16,22 @@ from __future__ import annotations
 import os
 import subprocess
 import hashlib
+from typing import Optional
 
 from ..settings import get_settings
 from .workspace_service import ensure_workspace_structure
 
 
-def get_bati_container_name() -> str:
-    workspace = os.path.abspath(get_settings().workspace_dir)
+def get_bati_container_name(workspace_root: Optional[str] = None) -> str:
+    """
+    Generate container name based on workspace root.
+    If workspace_root is None, uses the global WORKSPACE_DIR.
+    """
+    if workspace_root is None:
+        workspace = os.path.abspath(get_settings().workspace_dir)
+    else:
+        workspace = os.path.abspath(workspace_root)
+    
     digest = hashlib.sha1(workspace.encode("utf-8")).hexdigest()[:10]
     return f"bati-web-session-{digest}"
 
@@ -42,8 +55,8 @@ def ensure_docker_available() -> None:
         raise RuntimeError(f"Docker is not available: {stderr}")
 
 
-def get_bati_container_status() -> dict[str, object]:
-    name = get_bati_container_name()
+def get_bati_container_status(workspace_root: Optional[str] = None) -> dict[str, object]:
+    name = get_bati_container_name(workspace_root)
     return {
         "name": name,
         "exists": _container_exists(name),
@@ -63,14 +76,91 @@ def _container_running(name: str) -> bool:
     return name in names
 
 
-def ensure_bati_container() -> str:
-    settings = get_settings()
-    ensure_docker_available()
-    paths = ensure_workspace_structure()
-    name = get_bati_container_name()
+def _inspect_container(name: str) -> Optional[dict[str, object]]:
+    p = _run_docker_cmd(["inspect", name])
+    if p.returncode != 0:
+        return None
 
+    try:
+        import json
+        data = json.loads(p.stdout)
+    except json.JSONDecodeError:
+        return None
+
+    if not data:
+        return None
+
+    return data[0]
+
+
+def _container_matches_config(
+    name: str,
+    workspace_root: str,
+    external_mounts: Optional[dict[str, str]] = None,
+) -> bool:
+    info = _inspect_container(name)
+    if not info:
+        return False
+
+    expected_workspace = os.path.abspath(workspace_root)
+    expected_workdir = "/home/test/workspace"
+
+    config = info.get("Config") or {}
+    if config.get("WorkingDir") != expected_workdir:
+        return False
+
+    mounts = info.get("Mounts") or []
+    mount_map = {
+        mount.get("Destination"): os.path.abspath(mount.get("Source", ""))
+        for mount in mounts
+        if mount.get("Destination") and mount.get("Source")
+    }
+
+    if mount_map.get(expected_workdir) != expected_workspace:
+        return False
+
+    for uuid, external_path in (external_mounts or {}).items():
+        expected_dest = f"/home/test/external/{uuid}"
+        if mount_map.get(expected_dest) != os.path.abspath(external_path):
+            return False
+
+    return True
+
+
+def ensure_bati_container(
+    workspace_root: Optional[str] = None,
+    external_mounts: Optional[dict[str, str]] = None,
+) -> str:
+    """
+    Ensure BATI container exists and is running.
+    
+    Args:
+        workspace_root: The workspace root to mount. If None, uses global WORKSPACE_DIR.
+        external_mounts: Optional dict mapping UUID → absolute path for external folder mounts.
+    
+    Returns:
+        Container name
+    """
+    settings = get_settings()
+    name = get_bati_container_name(workspace_root)
+    
+    # Use provided workspace_root or global
+    if workspace_root is None:
+        paths = ensure_workspace_structure()
+        ws_root = paths.root
+    else:
+        ws_root = os.path.abspath(workspace_root)
+        os.makedirs(ws_root, exist_ok=True)
+
+    if _container_exists(name) and not _container_matches_config(name, ws_root, external_mounts):
+        remove_bati_container(workspace_root)
+
+    # Fast path: container already running
     if _container_running(name):
         return name
+
+    # Only check docker availability if we actually need to start/create
+    ensure_docker_available()
 
     if _container_exists(name):
         p = _run_docker_cmd(["start", name])
@@ -78,6 +168,7 @@ def ensure_bati_container() -> str:
             raise RuntimeError(f"Could not start BATI container: {p.stderr}")
         return name
 
+    # Create container with volume mounts
     cmd = ["run", "-d", "--name", name]
 
     if settings.docker_platform:
@@ -86,8 +177,20 @@ def ensure_bati_container() -> str:
     cmd.extend([
         "--log-opt", "max-size=10m",
         "--log-opt", "max-file=3",
-        "-v", f"{paths.root}:/home/test",
-        "-w", "/home/test",
+    ])
+    
+    # Mount workspace_root at /home/test/workspace
+    cmd.extend(["-v", f"{ws_root}:/home/test/workspace"])
+    
+    # Mount external folders if provided
+    if external_mounts:
+        for uuid, external_path in external_mounts.items():
+            external_abs = os.path.abspath(external_path)
+            cmd.extend(["-v", f"{external_abs}:/home/test/external/{uuid}"])
+    
+    # Set working directory and container image
+    cmd.extend([
+        "-w", "/home/test/workspace",
         settings.bati_image,
         "tail", "-f", "/dev/null",
     ])
@@ -95,12 +198,12 @@ def ensure_bati_container() -> str:
     p = _run_docker_cmd(cmd)
     if p.returncode != 0:
         raise RuntimeError(f"Could not create BATI container: {p.stderr}")
-
+    
     return name
 
 
-def stop_bati_container() -> None:
-    name = get_bati_container_name()
+def stop_bati_container(workspace_root: Optional[str] = None) -> None:
+    name = get_bati_container_name(workspace_root)
     if not _container_exists(name):
         return
     p = _run_docker_cmd(["stop", name])
@@ -108,8 +211,8 @@ def stop_bati_container() -> None:
         raise RuntimeError(f"Could not stop BATI container: {p.stderr}")
 
 
-def remove_bati_container() -> None:
-    name = get_bati_container_name()
+def remove_bati_container(workspace_root: Optional[str] = None) -> None:
+    name = get_bati_container_name(workspace_root)
     if not _container_exists(name):
         return
     p = _run_docker_cmd(["rm", "-f", name])

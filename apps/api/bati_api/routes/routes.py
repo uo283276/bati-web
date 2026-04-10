@@ -39,7 +39,7 @@ from ..services.bati_runner import (
     stop_bsniffer_session,
 )
 from ..services.gt_service import get_tbn_dir, read_gt
-from ..services.project_service import ProjectCreateInput, create_gt_project, list_gt_projects
+from ..services.project_service import ProjectCreateInput, create_gt_project, list_gt_projects, get_project_metadata
 from ..services.run_service import read_run_logs
 from ..services.workspace_service import ensure_workspace_structure
 from ..settings import get_settings
@@ -275,7 +275,12 @@ def docker_test():
 @router.post("/bati-test")
 def bati_test():
     project_name = "test"
-    r = run_shell(project_name, "bati_test", "echo BATI_OK && ls -la", timeout_s=120)
+    try:
+        project_metadata = get_project_metadata(project_name)
+    except Exception:
+        project_metadata = None
+    
+    r = run_shell(project_name, "bati_test", "echo BATI_OK && ls -la", timeout_s=120, project_metadata=project_metadata)
     if r.returncode != 0:
         return PlainTextResponse(
             f"BATI test failed (run_id={r.run_id}).\n\nSTDERR:\n{r.stderr}\n\nSee /projects/{project_name}/runs/{r.run_id} for logs.",
@@ -297,6 +302,88 @@ def view_run(project_name: str, run_id: str):
     )
 
 
+@router.get("/api/fs/list")
+def list_directory(path: str = ""):
+    """
+    List directory contents for the file browser.
+    
+    Args:
+        path: Empty string for home directory, or absolute/relative path
+        
+    Returns:
+        {
+            "current_rel_path": str,  # The absolute path to display/use
+            "parent_path": str | null,  # Parent directory path, or null if at root
+            "items": [{"name": str, "is_dir": bool, "path": str, "rel_path": str}, ...]
+        }
+    """
+    import logging
+    import os
+    from pathlib import Path
+    
+    logger = logging.getLogger(__name__)
+    
+    try:
+        logger.debug(f"[FILE-BROWSER] list_directory called with path={repr(path)}")
+        
+        # Default to home directory if empty
+        if not path or path == "":
+            current_path = Path.home()
+            logger.debug(f"[FILE-BROWSER] Empty path, using home: {current_path}")
+        else:
+            current_path = Path(path).expanduser()
+            logger.debug(f"[FILE-BROWSER] Input path: {path} -> expanded to: {current_path}")
+        
+        # Ensure it exists and is a directory
+        if not current_path.exists():
+            logger.warning(f"[FILE-BROWSER] Path doesn't exist: {current_path}, falling back to home")
+            current_path = Path.home()
+        if not current_path.is_dir():
+            logger.warning(f"[FILE-BROWSER] Path is not a directory: {current_path}, using parent")
+            current_path = current_path.parent
+        
+        current_path = current_path.resolve()
+        logger.debug(f"[FILE-BROWSER] Final current_path: {current_path}")
+        
+        # Get parent
+        parent_path = None
+        if current_path.parent != current_path:  # Not root
+            parent_path = str(current_path.parent)
+        
+        logger.debug(f"[FILE-BROWSER] parent_path: {parent_path}")
+        
+        # List items
+        items = []
+        try:
+            for item in sorted(current_path.iterdir()):
+                if not item.name.startswith('.'):  # Skip hidden files
+                    items.append({
+                        "name": item.name,
+                        "is_dir": item.is_dir(),
+                        "path": str(item.resolve()),  # Absolute path for navigation
+                        "rel_path": str(item.resolve())  # Display path (absolute)
+                    })
+            logger.debug(f"[FILE-BROWSER] Listed {len(items)} items")
+        except PermissionError:
+            logger.warning(f"[FILE-BROWSER] Permission denied reading {current_path}")
+            items = []
+        
+        response = {
+            "current_rel_path": str(current_path),
+            "parent_path": parent_path,
+            "items": items
+        }
+        logger.debug(f"[FILE-BROWSER] Returning: current_rel_path={repr(str(current_path))}")
+        return response
+    except Exception as e:
+        logger.exception(f"[FILE-BROWSER] Unexpected error: {e}")
+        return {
+            "current_rel_path": str(Path.home()),
+            "parent_path": None,
+            "items": []
+        }
+
+
 @router.get("/projects/new", response_class=HTMLResponse)
 def new_project_form(request: Request):
     ensure_workspace_structure()
@@ -305,6 +392,7 @@ def new_project_form(request: Request):
 
 @router.post("/projects/new")
 def create_project_route(
+    workspace_root: str = Form(...),
     project_name: str = Form(...),
     results_path: str = Form(...),
     tbn_path: str = Form(...),
@@ -317,6 +405,7 @@ def create_project_route(
     try:
         create_gt_project(
             ProjectCreateInput(
+                workspace_root=workspace_root,
                 project_name=project_name,
                 results_path=results_path,
                 tbn_path=tbn_path,
@@ -339,7 +428,13 @@ def create_project_route(
 def tbex_load(gt_filename: str):
     try:
         project_name = _project_name_from_gt_filename(gt_filename)
-        r = run_tbex_load(project_name, gt_filename)
+        project_metadata = get_project_metadata(project_name)
+    except Exception:
+        project_metadata = None
+    
+    try:
+        project_name = _project_name_from_gt_filename(gt_filename)
+        r = run_tbex_load(project_name, gt_filename, project_metadata=project_metadata)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

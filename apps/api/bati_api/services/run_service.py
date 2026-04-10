@@ -57,7 +57,8 @@ def create_run(
 
     run_id = str(uuid.uuid4())[:8]
 
-    tbn_dir = get_tbn_dir(project_name)
+    # Use normpath to strip any trailing slashes before getting the parent directory
+    tbn_dir = os.path.normpath(get_tbn_dir(project_name))
     project_root = os.path.dirname(tbn_dir)
 
     project_runs_dir = os.path.join(project_root, "runs")
@@ -113,7 +114,7 @@ def write_text(path: str, content: str) -> None:
 
 
 def read_run_logs(project_name: str, run_id: str) -> dict[str, str]:
-    tbn_dir = get_tbn_dir(project_name)
+    tbn_dir = os.path.normpath(get_tbn_dir(project_name))
     project_root = os.path.dirname(tbn_dir)
     run_dir = os.path.join(project_root, "runs", run_id)
 

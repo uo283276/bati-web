@@ -11,7 +11,21 @@
       point to folders/files that already exist.
     </p>
 
-    <form action="/projects/new" method="post" class="mt-6 space-y-5">
+    <form action="/projects/new" method="post" class="mt-6 space-y-5" onsubmit="return validateProjectForm()">
+      <div>
+        <label class="mb-2 block text-sm font-medium">Workspace root (base path)</label>
+        <div class="flex gap-2">
+            <input
+              id="input-workspace"
+              name="workspace_root"
+              required
+              placeholder="/full/path/to/workspace"
+              class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            />
+            <button type="button" onclick="openFileBrowser('input-workspace', true)" class="px-3 py-2 bg-slate-100 border border-slate-200 hover:bg-slate-200 text-sm font-medium rounded-lg whitespace-nowrap">Browse...</button>
+        </div>
+      </div>
+
       <div>
         <label class="mb-2 block text-sm font-medium">Project name</label>
         <input
@@ -23,30 +37,42 @@
       </div>
 
       <div>
-        <label class="mb-2 block text-sm font-medium">Results folder (relative to workspace)</label>
-        <input
-          name="results_path"
-          placeholder="<project_name>/results/"
-          class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-        />
+        <label class="mb-2 block text-sm font-medium">Results folder</label>
+        <div class="flex gap-2">
+            <input
+              id="input-results"
+              name="results_path"
+              placeholder="/full/path/to/results/"
+              class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            />
+            <button type="button" onclick="openFileBrowser('input-results', false)" class="px-3 py-2 bg-slate-100 border border-slate-200 hover:bg-slate-200 text-sm font-medium rounded-lg whitespace-nowrap">Browse...</button>
+        </div>
       </div>
 
       <div>
-        <label class="mb-2 block text-sm font-medium">Path to tblastn files (relative)</label>
-        <input
-          name="tbn_path"
-          placeholder="<project_name>/tbn/"
-          class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-        />
+        <label class="mb-2 block text-sm font-medium">Path to tblastn files</label>
+        <div class="flex gap-2">
+            <input
+              id="input-tbn"
+              name="tbn_path"
+              placeholder="/full/path/to/tbn/"
+              class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            />
+            <button type="button" onclick="openFileBrowser('input-tbn', false)" class="px-3 py-2 bg-slate-100 border border-slate-200 hover:bg-slate-200 text-sm font-medium rounded-lg whitespace-nowrap">Browse...</button>
+        </div>
       </div>
 
       <div>
-        <label class="mb-2 block text-sm font-medium">Path to known protein sequences (relative)</label>
-        <input
-          name="prots_path"
-          placeholder="<project_name>/prots/"
-          class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-        />
+        <label class="mb-2 block text-sm font-medium">Path to known protein sequences</label>
+        <div class="flex gap-2">
+            <input
+              id="input-prots"
+              name="prots_path"
+              placeholder="/full/path/to/prots/"
+              class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            />
+            <button type="button" onclick="openFileBrowser('input-prots', false)" class="px-3 py-2 bg-slate-100 border border-slate-200 hover:bg-slate-200 text-sm font-medium rounded-lg whitespace-nowrap">Browse...</button>
+        </div>
       </div>
 
       <div class="grid gap-5 md:grid-cols-2">
@@ -71,26 +97,34 @@
 
       <div>
         <label class="mb-2 block text-sm font-medium">Path to known nucleotide sequences (optional)</label>
-        <input
-          name="nucs_path"
-          placeholder="Optional external path"
-          class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-        />
+        <div class="flex gap-2">
+            <input
+              id="input-nucs"
+              name="nucs_path"
+              placeholder="Optional external path"
+              class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            />
+            <button type="button" onclick="openFileBrowser('input-nucs', false)" class="px-3 py-2 bg-slate-100 border border-slate-200 hover:bg-slate-200 text-sm font-medium rounded-lg whitespace-nowrap">Browse...</button>
+        </div>
       </div>
 
       <div>
-        <label class="mb-2 block text-sm font-medium">DB path (relative to workspace)</label>
-        <input
-          name="dbpath"
-          value="shared/ref_genome/contig.seq"
-          required
-          class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-        />
+        <label class="mb-2 block text-sm font-medium">Database path</label>
+        <div class="flex gap-2">
+            <input
+              id="input-dbpath"
+              name="dbpath"
+              value=""
+              required
+              placeholder="/full/path/to/database"
+              class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            />
+            <button type="button" onclick="openFileBrowser('input-dbpath', true)" class="px-3 py-2 bg-slate-100 border border-slate-200 hover:bg-slate-200 text-sm font-medium rounded-lg whitespace-nowrap">Browse...</button>
+        </div>
       </div>
 
       <div class="rounded-xl bg-slate-50 p-4 text-sm text-muted">
-        Leave nothing to “implicit defaults”: this app assumes the user knows where the
-        real resources live and writes those paths into the <code>.gt</code>.
+        Select absolute paths via the file browser. Paths inside the workspace are automatically stored as relative paths in the <code>.gt</code> file. External paths are linked via symlinks.
       </div>
 
       <div class="flex items-center gap-3">
@@ -106,4 +140,168 @@
     </form>
   </div>
 </div>
+
+<!-- File Browser Modal -->
+<div id="file-modal" class="fixed inset-0 z-50 hidden">
+  <div class="absolute inset-0 bg-black/40 backdrop-blur-sm" onclick="closeFileBrowser()"></div>
+  <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white rounded-xl shadow-2xl w-[600px] max-w-[90vw] max-h-[85vh] flex flex-col overflow-hidden">
+    <!-- Header -->
+    <div class="px-4 py-3 border-b border-line flex justify-between items-center bg-slate-50">
+        <h3 class="font-semibold text-slate-800" id="file-modal-title">Select Location</h3>
+        <button onclick="closeFileBrowser()" class="text-slate-400 hover:text-slate-600">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+    </div>
+    
+    <!-- Navigation Bar -->
+    <div class="px-4 py-2 border-b border-line flex gap-2 items-center bg-white">
+        <button id="btn-up" onclick="goUp()" class="p-1.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 disabled:opacity-50 disabled:cursor-not-allowed">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18"/></svg>
+        </button>
+        <div class="flex-1 bg-slate-50 border border-slate-200 rounded px-3 py-1.5 text-sm font-mono text-slate-600 truncate" id="current-path-display">
+            Loading...
+        </div>
+        <button onclick="confirmSelection()" class="px-3 py-1.5 bg-accent hover:bg-blue-700 text-white text-sm font-medium rounded">
+            Select
+        </button>
+    </div>
+    
+    <!-- File List -->
+    <div class="flex-1 overflow-y-auto p-2" id="file-list-container">
+        <!-- populated via JS -->
+    </div>
+  </div>
+</div>
+
+<script>
+    let activeInputId = null;
+    let allowFiles = false;
+    let currentPath = "";
+    let parentPath = null;
+
+    function validateProjectForm() {
+        const workspaceRoot = document.getElementById('input-workspace').value.trim();
+
+        if (!workspaceRoot) {
+            alert('Workspace root is required.');
+            return false;
+        }
+
+        if (!workspaceRoot.startsWith('/')) {
+            alert('Workspace root must be an absolute path.');
+            return false;
+        }
+
+        return true;
+    }
+    
+    function openFileBrowser(inputId, _allowFiles) {
+        activeInputId = inputId;
+        allowFiles = _allowFiles;
+        document.getElementById('file-modal-title').textContent = allowFiles ? 'Select File or Folder' : 'Select Folder';
+        document.getElementById('file-modal').classList.remove('hidden');
+        loadPath("");
+    }
+    
+    function closeFileBrowser() {
+        document.getElementById('file-modal').classList.add('hidden');
+    }
+    
+    function goUp() {
+        if (parentPath) {
+            loadPath(parentPath);
+        }
+    }
+    
+    function confirmSelection() {
+        if (activeInputId && (currentPath !== undefined && currentPath !== null)) {
+            document.getElementById(activeInputId).value = currentPath;
+            closeFileBrowser();
+        }
+    }
+    
+    async function loadPath(path) {
+        const listContainer = document.getElementById('file-list-container');
+        listContainer.innerHTML = '<div class="p-4 text-center text-slate-400 text-sm">Loading...</div>';
+        
+        try {
+            console.log('[FileBrowser] Loading path:', path || '(home)');
+            const res = await fetch(`/api/fs/list?path=${encodeURIComponent(path)}`);
+            if (!res.ok) throw new Error('Failed to load directory');
+            const data = await res.json();
+            
+            console.log('[FileBrowser] Backend returned:', {
+                current_path: data.current_path,
+                current_rel_path: data.current_rel_path,
+                parent_path: data.parent_path,
+                item_count: data.items.length
+            });
+            
+            // Internal navigation uses absolute path
+            parentPath = data.parent_path;
+            // Always store the absolute path in form inputs.
+            currentPath = data.current_path;
+            
+            // Show the absolute path to the user
+            const displayPath = data.current_path;
+            if (!displayPath) {
+                console.error('[FileBrowser] WARNING: current_path is empty!', data);
+            }
+            console.log('[FileBrowser] Display path:', displayPath);
+            document.getElementById('current-path-display').textContent = displayPath || (window.location.hostname === 'localhost' ? '(empty)' : '/');
+            document.getElementById('btn-up').disabled = !parentPath;
+            
+            listContainer.innerHTML = '';
+            
+            if (data.items.length === 0) {
+                listContainer.innerHTML = '<div class="p-4 text-center text-slate-400 text-sm italic">Empty Directory</div>';
+                return;
+            }
+            
+            data.items.forEach(item => {
+                // If we don't allow files, only show directories
+                if (!allowFiles && !item.is_dir) return;
+                
+                const el = document.createElement('div');
+                el.className = "flex items-center gap-3 p-2 hover:bg-slate-50 rounded cursor-pointer group";
+                
+                // Icon
+                let stroke = item.is_dir ? 'stroke-amber-400 fill-amber-100' : 'stroke-slate-400';
+                let iconPath = item.is_dir 
+                    ? '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/>'
+                    : '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>';
+                
+                el.innerHTML = `
+                    <svg class="w-5 h-5 ${stroke}" fill="none" viewBox="0 0 24 24">${iconPath}</svg>
+                    <span class="text-sm font-medium text-slate-700 flex-1 truncate select-none">${item.name}</span>
+                    ${item.is_dir ? '<span class="text-xs text-blue-500 opacity-0 group-hover:opacity-100 transition-opacity">Enter →</span>' : ''}
+                `;
+                
+                el.onclick = () => {
+                    console.log('[FileBrowser] Selected item:', {name: item.name, rel_path: item.rel_path, path: item.path});
+                    // Temporarily select visually
+                    Array.from(listContainer.children).forEach(c => c.classList.remove('bg-blue-50', 'ring-1', 'ring-blue-200'));
+                    el.classList.add('bg-blue-50', 'ring-1', 'ring-blue-200');
+                    currentPath = item.path;
+                    console.log('[FileBrowser] currentPath set to:', currentPath);
+                    document.getElementById('current-path-display').textContent = currentPath;
+                };
+                
+                if (item.is_dir) {
+                    el.ondblclick = () => {
+                        console.log('[FileBrowser] Entering folder:', item.path);
+                        loadPath(item.path);
+                    };
+                }
+                
+                listContainer.appendChild(el);
+            });
+            
+        } catch (err) {
+            console.error('[FileBrowser] Error:', err);
+            listContainer.innerHTML = `<div class="p-4 text-center text-red-500 text-sm">Error: ${err.message}</div>`;
+        }
+    }
+</script>
+
 {% endblock %}

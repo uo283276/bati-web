@@ -5,7 +5,8 @@ import os
 from typing import Any
 
 from .gt_service import read_gt
-from ..settings import get_settings
+from .project_service import get_project_metadata
+from .workspace_service import get_workspace_paths, resolve_path
 
 
 # -----------------------------
@@ -13,8 +14,23 @@ from ..settings import get_settings
 # -----------------------------
 
 def _get_project_json_path(project_name: str) -> str:
-    settings = get_settings()
-    return os.path.join(settings.workspace_dir, "projects", f"{project_name}.json")
+    # Keep workflow state separate from project metadata.
+    base_name = project_name[:-3] if project_name.endswith(".gt") else project_name
+    projects_dir = get_workspace_paths().projects
+    return os.path.join(projects_dir, f"{base_name}.state.json")
+
+
+def _get_workspace_root(project_name: str) -> str | None:
+    try:
+        metadata = get_project_metadata(project_name)
+    except FileNotFoundError:
+        return None
+
+    workspace_root = metadata.get("workspace_root")
+    if not isinstance(workspace_root, str) or not workspace_root:
+        return None
+
+    return workspace_root
 
 
 def _ensure_project_state(project_name: str) -> dict[str, Any]:
@@ -79,11 +95,7 @@ def record_bsniffer_acceptance(
     if not basepath:
         raise ValueError("Project .gt does not define 'basepath'")
 
-    settings = get_settings()
-
-    gene_dir = os.path.normpath(
-        os.path.join(settings.workspace_dir, basepath, gene_name)
-    )
+    gene_dir = resolve_path(os.path.join(basepath, gene_name), workspace_root=_get_workspace_root(project_name))
 
     gene_entry = {
         "status": "accepted",

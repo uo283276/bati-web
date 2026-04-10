@@ -20,7 +20,7 @@ from .routes import (
     genetuner_router,
 
 )
-from .services.container_service import remove_bati_container
+from .routes.local_fs import router as local_fs_router
 
 app = FastAPI(title="BATI Web MVP")
 
@@ -30,6 +30,7 @@ app.include_router(tbex_router)
 app.include_router(bsniffer_router)
 app.include_router(runs_router)
 app.include_router(genetuner_router)
+app.include_router(local_fs_router, prefix="/api/fs")
 
 
 @app.get("/health")
@@ -39,11 +40,10 @@ def health():
 
 @app.on_event("startup")
 def startup_cleanup() -> None:
-    # Solo para desarrollo: evita arrastrar contenedores/sesiones rotas entre reinicios
-    try:
-        remove_bati_container()
-    except Exception:
-        pass
+    # Do NOT remove the BATI container here — it is a long-lived named container
+    # that persists across uvicorn reloads. Removing it causes unnecessary
+    # cold-start delays on every file change during development.
+    pass
 
 
 

@@ -12,6 +12,7 @@ from ..services.bati_runner import (
     send_genetuner_action,
     stop_genetuner_session
 )
+from ..services.project_service import get_project_metadata
 from ..services.project_state_service import (
     save_genetuner_draft,
     clear_genetuner_draft,
@@ -33,7 +34,7 @@ def genetuner_auto_select(
     gt_filename: str,
 ):
     project_name = _project_name_from_gt_filename(gt_filename)
-    json_path = os.path.join("workspace", "projects", f"{project_name}.json")
+    json_path = os.path.join("workspace", "projects", f"{project_name}.state.json")
 
     selected_gene = None
     try:
@@ -82,10 +83,16 @@ def genetuner_start(
     project_name = _project_name_from_gt_filename(gt_filename)
 
     try:
+        project_metadata = get_project_metadata(project_name)
+    except Exception:
+        project_metadata = None
+
+    try:
         session_id, initial_json = start_genetuner_session(
             project_name=project_name, 
             gt_filename=gt_filename, 
-            gene=gene
+            gene=gene,
+            project_metadata=project_metadata,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"GeneTuner execution error: {exc}") from exc

@@ -15,7 +15,9 @@ from ..services.bati_runner import (
     stop_bsniffer_session,
 )
 from ..services.gt_service import read_gt
-from ..services.project_state_service import mark_gene_skipped, record_bsniffer_acceptance
+from ..services.project_service import get_project_metadata
+from ..services.project_state_service import mark_gene_skipped, record_bsniffer_acceptance, get_all_bsniffer_genes
+from ..services.workspace_service import resolve_path
 from ..settings import get_settings
 
 templates = Jinja2Templates(directory="templates")
@@ -70,13 +72,21 @@ def _parse_bsniffer_stdout(stdout: str) -> dict[str, str | int | list[int] | Non
 
 def _get_bsniffer_gene_tbn_path(project_name: str, gene_name: str) -> str:
     gt = read_gt(project_name)
-    basepath = gt.get("basepath")
-    if not basepath:
-        raise HTTPException(status_code=400, detail="Project .gt does not define 'basepath'")
+    respath = gt.get("basepath")
+    if not respath:
+        raise HTTPException(status_code=400, detail="Project .gt does not define 'tbnpath'")
 
-    settings = get_settings()
-    gene_dir = os.path.normpath(os.path.join(settings.workspace_dir, basepath, gene_name))
-    return os.path.join(gene_dir, f"{gene_name}.tbn")
+    try:
+        project_metadata = get_project_metadata(project_name)
+    except Exception:
+        project_metadata = {}
+
+    workspace_root = project_metadata.get("workspace_root")
+    if not isinstance(workspace_root, str) or not workspace_root:
+        workspace_root = None
+
+    tbn_dir = resolve_path(respath, workspace_root=workspace_root)
+    return os.path.join(tbn_dir, gene_name, f"{gene_name}.tbn")
 
 
 def _render_bsniffer_loading(request: Request, project_name: str, session_id: str, stdout: str) -> HTMLResponse:
@@ -90,8 +100,6 @@ def _render_bsniffer_loading(request: Request, project_name: str, session_id: st
         },
     )
 
-
-from ..services.project_state_service import mark_gene_skipped, record_bsniffer_acceptance, get_all_bsniffer_genes
 
 def _build_bsniffer_view_context(project_name: str, session_id: str, stdout: str) -> dict[str, object] | None:
     state = _parse_bsniffer_stdout(stdout)
@@ -121,8 +129,7 @@ def _build_bsniffer_view_context(project_name: str, session_id: str, stdout: str
     }
 
 
-@router.post("/projects/{gt_filename}/bsniffer-load")
-def bsniffer_load(gt_filename: str):
+def _bsniffer_load_impl(gt_filename: str):
     project_name = _project_name_from_gt_filename(gt_filename)
 
     try:
@@ -138,13 +145,28 @@ def bsniffer_load(gt_filename: str):
     )
 
 
+@router.get("/projects/{gt_filename}/bsniffer-load")
+def bsniffer_load_get(gt_filename: str):
+    return _bsniffer_load_impl(gt_filename)
+
+
+@router.post("/projects/{gt_filename}/bsniffer-load")
+def bsniffer_load(gt_filename: str):
+    return _bsniffer_load_impl(gt_filename)
+
+
 @router.post("/projects/{gt_filename}/bsniffer-load-gene")
 def bsniffer_load_gene(gt_filename: str, gene_name: str = Form(...)):
     """Start a fresh BSniffer session targeting a specific gene directly."""
     project_name = _project_name_from_gt_filename(gt_filename)
 
     try:
-        session_id, _ = start_bsniffer_session(project_name, gt_filename, gene_name=gene_name)
+        project_metadata = get_project_metadata(project_name)
+    except Exception:
+        project_metadata = None
+
+    try:
+        session_id, _ = start_bsniffer_session(project_name, gt_filename, gene_name=gene_name, project_metadata=project_metadata)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -212,7 +234,7 @@ def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str =
     try:
         if action == "accept_combination":
             send_bsniffer_action(session_id, "7")
-            send_bsniffer_action(session_id, action_input)
+            send_bsniffer_action(session_id, "1")
         else:
             send_bsniffer_action(session_id, action_input)
 

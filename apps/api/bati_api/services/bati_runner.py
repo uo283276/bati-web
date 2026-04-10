@@ -41,6 +41,11 @@ import pexpect
 from ..settings import BASE_DIR, get_settings
 from .container_service import ensure_bati_container
 from .run_service import RunInfo, create_run, finish_run, write_text
+from .workspace_service import (
+    get_workspace_paths,
+    to_container_path,
+    get_all_external_mounts,
+)
 
 
 @dataclass(frozen=True)
@@ -78,13 +83,33 @@ _BSNIFFER_SESSIONS: dict[str, BSnifferSession] = {}
 _GENETUNER_SESSIONS: dict[str, GeneTunerSession] = {}
 
 
+def _extract_container_info(project_metadata: Optional[dict]) -> tuple[Optional[str], Optional[dict[str, str]]]:
+    """
+    Extract workspace_root and external_mounts from project metadata.
+    
+    Returns:
+        (workspace_root, external_mounts) tuple. Both may be None.
+    """
+    if not project_metadata:
+        return None, None
+    
+    workspace_root = project_metadata.get("workspace_root")
+    external_links = project_metadata.get("external_links", {})
+    
+    return workspace_root, external_links or None
+
+
 def _patched_genetuner_path() -> Path:
     return BASE_DIR / "apps" / "api" / "bati_api" / "bati_refactors" / "genetuner"
 
 
-def ensure_patched_genetuner() -> None:
+def ensure_patched_genetuner(project_metadata: Optional[dict] = None) -> None:
     """Copy the locally patched genetuner script into the running BATI container."""
-    container_name = ensure_bati_container()
+    workspace_root, external_mounts = _extract_container_info(project_metadata)
+    container_name = ensure_bati_container(
+        workspace_root=workspace_root,
+        external_mounts=external_mounts,
+    )
     local_path = _patched_genetuner_path()
 
     if not local_path.exists():
@@ -107,9 +132,13 @@ def ensure_patched_genetuner() -> None:
     )
 
 
-def _docker_exec_base_cmd() -> list[str]:
-    container_name = ensure_bati_container()
-    return ["docker", "exec", "-i", "-w", "/home/test", container_name]
+def _docker_exec_base_cmd(project_metadata: Optional[dict] = None) -> list[str]:
+    workspace_root, external_mounts = _extract_container_info(project_metadata)
+    container_name = ensure_bati_container(
+        workspace_root=workspace_root,
+        external_mounts=external_mounts,
+    )
+    return ["docker", "exec", "-i", "-w", "/home/test/workspace", container_name]
 
  
 
@@ -127,9 +156,13 @@ def _finalize_run(run: RunInfo, *, rc: int, stdout: str, stderr: str) -> RunResu
         run_dir=run.run_dir,
     )
 
-def _docker_exec_interactive_cmd() -> str:
-    container_name = ensure_bati_container()
-    return f"docker exec -it -w /home/test {container_name}"
+def _docker_exec_interactive_cmd(project_metadata: Optional[dict] = None) -> list[str]:
+    workspace_root, external_mounts = _extract_container_info(project_metadata)
+    container_name = ensure_bati_container(
+        workspace_root=workspace_root,
+        external_mounts=external_mounts,
+    )
+    return ["docker", "exec", "-it", "-w", "/home/test/workspace", container_name]
 
 
 def _append_pexpect_output(session: BSnifferSession) -> None:
@@ -151,6 +184,9 @@ def refresh_bsniffer_session_output(session_id: str, timeout_s: float = 0.5) -> 
         _append_pexpect_output(session)
     except pexpect.TIMEOUT:
         pass
+    except pexpect.EOF:
+        _append_pexpect_output(session)
+
     return session.transcript
 
 
@@ -183,12 +219,19 @@ def cleanup_stale_genetuner_sessions(max_idle_s: float = 1800.0) -> None:
         stop_genetuner_session(session_id)
 
 
-def run_shell(project_name: str, step: str, shell_cmd: str, *, timeout_s: Optional[int] = None) -> RunResult:
+def run_shell(
+    project_name: str,
+    step: str,
+    shell_cmd: str,
+    *,
+    timeout_s: Optional[int] = None,
+    project_metadata: Optional[dict] = None,
+) -> RunResult:
     settings = get_settings()
     timeout = timeout_s or settings.default_run_timeout_s
 
     if "genetuner" in shell_cmd:
-        ensure_patched_genetuner()
+        ensure_patched_genetuner(project_metadata=project_metadata)
 
     run = create_run(
         project_name=project_name,
@@ -198,7 +241,7 @@ def run_shell(project_name: str, step: str, shell_cmd: str, *, timeout_s: Option
         timeout_s=timeout,
     )
 
-    cmd = _docker_exec_base_cmd() + ["sh", "-lc", shell_cmd]
+    cmd = _docker_exec_base_cmd(project_metadata=project_metadata) + ["sh", "-lc", shell_cmd]
 
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -217,17 +260,25 @@ def run_shell(project_name: str, step: str, shell_cmd: str, *, timeout_s: Option
     )
 
 
-def run_tbex_load(project_name: str, gt_filename: str, *, stdin_attempts: Optional[Sequence[str]] = None) -> RunResult:
+def run_tbex_load(
+    project_name: str,
+    gt_filename: str,
+    *,
+    stdin_attempts: Optional[Sequence[str]] = None,
+    project_metadata: Optional[dict] = None,
+) -> RunResult:
     settings = get_settings()
     timeout = settings.tbex_timeout_s
 
-    if "/" in gt_filename or "\\" in gt_filename or not gt_filename.endswith(".gt"):
-        raise ValueError("Invalid project filename")
-
+    # TBEX expects just the bare project name when asked "which project to load"
+    # (e.g. "test", not "projects/test.gt"). Wrong input causes it to spin
+    # in a tight error-loop consuming all remaining stdin until timeout.
+    base_name = project_name[:-3] if project_name.endswith(".gt") else project_name
+    
     if stdin_attempts is None:
         stdin_attempts = (
-            f"2\n{project_name}\n3\n",
-            f"2\n{gt_filename}\n3\n",
+            f"2\n{base_name}\n3\n",       # bare name — what TBEX actually expects
+            f"2\n{base_name}.gt\n3\n",   # fallback with .gt extension
         )
 
     run = create_run(
@@ -235,11 +286,11 @@ def run_tbex_load(project_name: str, gt_filename: str, *, stdin_attempts: Option
         step="tbex_load",
         image=settings.bati_image,
         command="tbex",
-        project_ref=gt_filename,
+        project_ref=f"{base_name}.gt",
         timeout_s=timeout,
     )
 
-    cmd = _docker_exec_base_cmd() + ["tbex"]
+    cmd = _docker_exec_base_cmd(project_metadata=project_metadata) + ["tbex"]
 
     last_stdout, last_stderr, last_rc = "", "", 1
 
@@ -271,25 +322,30 @@ def run_tbex_load(project_name: str, gt_filename: str, *, stdin_attempts: Option
 
 
 
-def start_bsniffer_session(project_name: str, gt_filename: str, gene_name: str | None = None, *, timeout_s: Optional[int] = None) -> tuple[str, str]:
-    settings = get_settings()
-    timeout = timeout_s or settings.default_run_timeout_s
-
+def start_bsniffer_session(
+    project_name: str,
+    gt_filename: str,
+    gene_name: str | None = None,
+    *,
+    timeout_s: Optional[int] = None,
+    project_metadata: Optional[dict] = None,
+) -> tuple[str, str]:
     if "/" in gt_filename or "\\" in gt_filename or not gt_filename.endswith(".gt"):
         raise ValueError("Invalid project filename")
 
     cleanup_stale_bsniffer_sessions()
-    ensure_patched_genetuner()
+    ensure_patched_genetuner(project_metadata=project_metadata)
 
-    # If a gene_name is given, use the CLI shortcut: bsniffer [project] [gene]
+    settings = get_settings()
+    timeout = timeout_s or settings.default_run_timeout_s
+
+    # If a gene_name is given, use the CLI shortcut: bsniffer [project_name] [gene_name]
     # This jumps directly to that gene without the welcome screen.
+    # BSniffer resolves the .gt file from the projects/ folder internally — just pass the bare name.
     if gene_name:
-        cmd = _docker_exec_interactive_cmd() + f" bsniffer projects/{gt_filename} {gene_name}"
-        process = pexpect.spawn(
-            cmd,
-            encoding="utf-8",
-            timeout=timeout,
-        )
+        base_name = gt_filename[:-3] if gt_filename.endswith(".gt") else gt_filename
+        cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bsniffer", base_name, gene_name]
+        process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout)
 
         session_id = str(uuid.uuid4())[:8]
         session = BSnifferSession(
@@ -312,13 +368,10 @@ def start_bsniffer_session(project_name: str, gt_filename: str, gene_name: str |
 
         return session_id, session.transcript
 
-    # Default path: launch bsniffer interactively and select existing project
-    cmd = _docker_exec_interactive_cmd() + " bsniffer"
-    process = pexpect.spawn(
-        cmd,
-        encoding="utf-8",
-        timeout=timeout,
-    )
+    # Default path: launch bsniffer interactively and select the existing project
+    # before returning the session.
+    cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bsniffer"]
+    process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout)
 
     session_id = str(uuid.uuid4())[:8]
     session = BSnifferSession(
@@ -338,10 +391,10 @@ def start_bsniffer_session(project_name: str, gt_filename: str, gene_name: str |
         process.expect(r"Which project do you want to open\?")
         _append_pexpect_output(session)
 
-        process.sendline(gt_filename)
-        process.expect(r"Please type option number")
+        base_name = gt_filename[:-3] if gt_filename.endswith(".gt") else gt_filename
+        process.sendline(base_name)
+        process.expect(r"Please type option number", timeout=timeout)
         _append_pexpect_output(session)
-
     except pexpect.TIMEOUT as e:
         raise RuntimeError(
             "BSniffer did not reach the interactive prompt.\n\n"
@@ -407,8 +460,12 @@ def send_bsniffer_action(session_id: str, action_input: str, *, timeout_s: Optio
 
             if idx in (0, 1):
                 process.sendline("y")
-                process.expect(r"Please type option number", timeout=timeout)
-                _append_pexpect_output(session)
+                try:
+                    process.expect(r"Please type option number", timeout=timeout)
+                    _append_pexpect_output(session)
+                except pexpect.EOF:
+                    _append_pexpect_output(session)
+                    return session.transcript
 
         else:
             process.sendline(action_input)
@@ -418,6 +475,11 @@ def send_bsniffer_action(session_id: str, action_input: str, *, timeout_s: Optio
     except pexpect.TIMEOUT as e:
         raise RuntimeError(
             "BSniffer action did not return to the interactive prompt.\n\n"
+            f"Captured output:\n{session.transcript[-4000:]}"
+        ) from e
+    except pexpect.EOF as e:
+        raise RuntimeError(
+            "BSniffer process ended unexpectedly.\n\n"
             f"Captured output:\n{session.transcript[-4000:]}"
         ) from e
 
@@ -448,22 +510,25 @@ def _extract_genetuner_json(raw_output: str) -> str:
         return raw_output[json_start:end_idx].strip()
     return ""
 
-def start_genetuner_session(project_name: str, gt_filename: str, gene: str, *, timeout_s: Optional[int] = None) -> tuple[str, str]:
+def start_genetuner_session(
+    project_name: str,
+    gt_filename: str,
+    gene: str,
+    *,
+    timeout_s: Optional[int] = None,
+    project_metadata: Optional[dict] = None,
+) -> tuple[str, str]:
     settings = get_settings()
     timeout = timeout_s or max(settings.default_run_timeout_s, 20)
 
-    if "/" in gt_filename or "\\" in gt_filename or not gt_filename.endswith(".gt"):
-        raise ValueError("Invalid project filename")
-
     cleanup_stale_genetuner_sessions()
-    ensure_patched_genetuner()
+    ensure_patched_genetuner(project_metadata=project_metadata)
 
-    cmd = _docker_exec_interactive_cmd() + f" genetuner projects/{gt_filename} {gene} --webout"
-    process = pexpect.spawn(
-        cmd,
-        encoding="utf-8",
-        timeout=timeout,
-    )
+    # GeneTuner CLI takes: genetuner [project_name] [gene] --webout
+    # It resolves the .gt file from the projects/ folder internally.
+    base_name = gt_filename[:-3] if gt_filename.endswith(".gt") else gt_filename
+    cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["genetuner", base_name, gene, "--webout"]
+    process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout)
 
     session_id = str(uuid.uuid4())[:8]
     session = GeneTunerSession(

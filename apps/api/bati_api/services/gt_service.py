@@ -1,14 +1,19 @@
 import os
 from ..settings import get_settings
+from .project_service import get_project_metadata
+from .workspace_service import resolve_path
 
 
 def read_gt(project_name: str) -> dict[str, str]:
     settings = get_settings()
 
+    # Prevent double .gt if the caller accidentally passed the full filename
+    base_name = project_name[:-3] if project_name.endswith(".gt") else project_name
+    
     gt_path = os.path.join(
         settings.workspace_dir,
         "projects",
-        f"{project_name}.gt"
+        f"{base_name}.gt"
     )
 
     if not os.path.exists(gt_path):
@@ -27,30 +32,34 @@ def read_gt(project_name: str) -> dict[str, str]:
     return data
 
 
-def _resolve_from_workspace(path_value: str) -> str:
-    settings = get_settings()
+def _get_workspace_root(project_name: str) -> str | None:
+    try:
+        metadata = get_project_metadata(project_name)
+    except FileNotFoundError:
+        return None
 
-    if os.path.isabs(path_value):
-        return os.path.normpath(path_value)
+    workspace_root = metadata.get("workspace_root")
+    if not isinstance(workspace_root, str) or not workspace_root:
+        return None
 
-    return os.path.normpath(os.path.join(settings.workspace_dir, path_value))
+    return workspace_root
 
 
 def get_tbn_dir(project_name: str) -> str:
     gt = read_gt(project_name)
-    return _resolve_from_workspace(gt["tbnpath"])
+    return resolve_path(gt["tbnpath"], workspace_root=_get_workspace_root(project_name))
 
 
 def get_prots_dir(project_name: str) -> str:
     gt = read_gt(project_name)
-    return _resolve_from_workspace(gt["ppath"])
+    return resolve_path(gt["ppath"], workspace_root=_get_workspace_root(project_name))
 
 
 def get_db_path(project_name: str) -> str:
     gt = read_gt(project_name)
-    return _resolve_from_workspace(gt["dbpath"])
+    return resolve_path(gt["dbpath"], workspace_root=_get_workspace_root(project_name))
 
 
 def get_basepath_dir(project_name: str) -> str:
     gt = read_gt(project_name)
-    return _resolve_from_workspace(gt["basepath"])
+    return resolve_path(gt["basepath"], workspace_root=_get_workspace_root(project_name))

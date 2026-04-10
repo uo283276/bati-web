@@ -2,6 +2,10 @@
 
 {% block title %}BSniffer loading - {{ project_name }}{% endblock %}
 
+{% block head_extra %}
+<meta http-equiv="refresh" content="2;url=/projects/{{ project_name }}/bsniffer/view?session_id={{ session_id }}">
+{% endblock %}
+
 {% block content %}
 <div class="max-w-3xl space-y-6">
   <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
@@ -38,5 +42,11 @@
     </div>
   </div>
 </div>
+
+<script>
+  setTimeout(() => {
+    window.location.href = "/projects/{{ project_name }}/bsniffer/view?session_id={{ session_id }}";
+  }, 2000);
+</script>
 
 {% endblock %}

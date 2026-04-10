@@ -6,11 +6,43 @@ from fastapi.templating import Jinja2Templates
 
 from ..services.project_service import list_gt_projects
 
+from ..services.project_state_service import get_all_bsniffer_genes
+
 templates = Jinja2Templates(directory="templates")
 router = APIRouter()
 
 
 @router.get("/", response_class=HTMLResponse)
 def home(request: Request):
-    projects = list_gt_projects()
+    project_filenames = list_gt_projects()
+    projects = []
+    
+    for filename in project_filenames:
+        # Base name without .gt extension
+        project_name = filename[:-3] if filename.endswith('.gt') else filename
+        
+        try:
+            genes = get_all_bsniffer_genes(project_name)
+        except Exception:
+            # Fallback if tbn dir not yet created or other error
+            genes = []
+            
+        total = len(genes)
+        accepted = sum(1 for g in genes if g.get("status") == "accepted")
+        skipped = sum(1 for g in genes if g.get("status") == "skipped")
+        pending = sum(1 for g in genes if g.get("status") == "pending")
+        
+        projects.append({
+            "name": project_name,        # 'test'
+            "filename": filename,       # 'test.gt'
+            "progress": {
+                "total": total,
+                "accepted": accepted,
+                "skipped": skipped,
+                "pending": pending,
+                "completed": accepted + skipped
+            },
+            "genes": genes
+        })
+
     return templates.TemplateResponse("home.html", {"request": request, "projects": projects})

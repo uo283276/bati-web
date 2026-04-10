@@ -7,6 +7,7 @@ Provide a single place for:
 - resolving absolute workspace paths
 - creating the required folder structure
 - returning canonical locations for projects, runs and BATI working folders
+- managing symlinks to external folders for projects
 
 Why this file exists
 --------------------
@@ -16,15 +17,16 @@ dependent on the current working directory and difficult to evolve safely.
 
 Design note
 -----------
-For now, the application uses a fixed shared workspace. This is acceptable for
-the MVP, but the service is structured so that it can later evolve towards
-per-project isolated workspaces if needed.
+The workspace service now supports per-project workspace roots selected by users.
+Each project stores its own root and tracks external folder mounts via symlinks.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 from dataclasses import dataclass
+from typing import Optional
 
 from ..settings import get_settings
 
@@ -35,9 +37,79 @@ class WorkspacePaths:
     projects: str
 
 
+# In-memory registry: maps (workspace_root, external_folder_path) → UUID
+# Used to ensure consistent UUID generation for the same external folder
+_EXTERNAL_MOUNT_REGISTRY: dict[tuple[str, str], str] = {}
+
+
+def _generate_uuid_for_path(absolute_path: str) -> str:
+    """
+    Generate a stable 8-character UUID for an external folder path.
+    Same absolute path always produces same UUID (within a session).
+    """
+    path_normalized = os.path.normpath(os.path.abspath(absolute_path))
+    hash_digest = hashlib.md5(path_normalized.encode()).hexdigest()
+    return hash_digest[:8]
+
+
+def get_or_create_external_mount_uuid(
+    workspace_root: str, external_folder_path: str
+) -> str:
+    """
+    Register an external folder and return its stable UUID.
+    If already registered, returns existing UUID.
+    """
+    workspace_abs = os.path.abspath(workspace_root)
+    external_abs = os.path.abspath(external_folder_path)
+    
+    key = (workspace_abs, external_abs)
+    
+    if key not in _EXTERNAL_MOUNT_REGISTRY:
+        _EXTERNAL_MOUNT_REGISTRY[key] = _generate_uuid_for_path(external_abs)
+    
+    return _EXTERNAL_MOUNT_REGISTRY[key]
+
+
+def create_symlink_in_project(
+    project_folder: str, symlink_name: str, target_path: str
+) -> str:
+    """
+    Create a symlink inside a project folder pointing to an external target.
+    
+    Args:
+        project_folder: Absolute path to {workspace_root}/projects/{project_name}/
+        symlink_name: Name of symlink (e.g. 'prots_abc123')
+        target_path: Absolute path to target folder
+    
+    Returns:
+        The symlink path relative to workspace root (e.g., 'projects/myproject/prots_abc123/')
+    """
+    os.makedirs(project_folder, exist_ok=True)
+    
+    symlink_path = os.path.join(project_folder, symlink_name)
+    
+    # Remove existing symlink if present
+    if os.path.islink(symlink_path):
+        os.unlink(symlink_path)
+    
+    # Create symlink
+    os.symlink(target_path, symlink_path)
+    
+    # Return relative path for .gt file (relative to workspace_root)
+    # project_folder is {workspace_root}/projects/{project_name}/
+    # so workspace_root is two levels up
+    workspace_root = os.path.dirname(os.path.dirname(project_folder))
+    rel_from_workspace = os.path.relpath(symlink_path, workspace_root)
+    rel_normalized = rel_from_workspace.replace("\\", "/")
+    if not rel_normalized.endswith("/"):
+        rel_normalized += "/"
+    
+    return rel_normalized
+
+
 def get_workspace_paths() -> WorkspacePaths:
     s = get_settings()
-    root = s.workspace_dir
+    root = os.path.abspath(s.workspace_dir)
 
     return WorkspacePaths(
         root=root,
@@ -50,3 +122,225 @@ def ensure_workspace_structure() -> WorkspacePaths:
     os.makedirs(paths.root, exist_ok=True)
     os.makedirs(paths.projects, exist_ok=True)
     return paths
+
+
+def normalize_path(path: str, is_dir: bool = False) -> str:
+    """
+    Simple path normalization (backwards compatible).
+    Convert an absolute host path to a workspace-relative path with forward slashes.
+    Appends a trailing slash for directories.
+    
+    Note: This function does NOT handle external paths with symlinks.
+    For project creation with external file support, use normalize_path_for_project().
+    """
+    if not path:
+        return ""
+    
+    settings = get_settings()
+    workspace_abs = os.path.abspath(settings.workspace_dir)
+    target_abs = os.path.abspath(path)
+    
+    out_path = path
+    try:
+        # Check if target is inside workspace
+        rel = os.path.relpath(target_abs, workspace_abs)
+        if rel == ".":
+            out_path = ""
+        elif not rel.startswith(".."):
+            out_path = rel
+    except ValueError:
+        pass
+        
+    out_path = out_path.replace("\\", "/")
+    if is_dir and not out_path.endswith("/"):
+        out_path += "/"
+        
+    return out_path
+
+
+def normalize_path_for_project(
+    path: str,
+    workspace_root: str,
+    project_folder: str,
+    is_dir: bool = False,
+) -> tuple[str, Optional[tuple[str, str]]]:
+    """
+    Normalize a path for project creation with external file support.
+    
+    Converts a host path to either:
+    - A workspace-relative path (if inside workspace_root)
+    - A symlink path (if external, with symlink created in project_folder)
+    
+    Args:
+        path: The input path (absolute or relative)
+        workspace_root: The user-selected workspace root (absolute path)
+        project_folder: The project folder path (absolute): {workspace_root}/projects/{project_name}/
+        is_dir: If True, ensures returned path ends with /
+    
+    Returns:
+        (normalized_path, external_link_info)
+        - normalized_path: The path as it should appear in .gt file
+        - external_link_info: If path was external and symlink created, returns
+                             tuple (symlink_name, real_absolute_path). Otherwise None.
+    
+    Raises:
+        FileNotFoundError: If the path doesn't exist
+        ValueError: If workspace_root or project_folder don't exist
+    """
+    if not path:
+        return "", None
+    
+    workspace_root = os.path.abspath(workspace_root)
+    project_folder_abs = os.path.abspath(project_folder)
+    target_abs = os.path.abspath(path)
+    
+    if not os.path.exists(target_abs):
+        raise FileNotFoundError(f"Path does not exist: {path}")
+    
+    if not os.path.isdir(workspace_root):
+        raise ValueError(f"workspace_root does not exist: {workspace_root}")
+    
+    # Check if target is inside workspace_root
+    try:
+        rel = os.path.relpath(target_abs, workspace_root)
+        if rel == ".":
+            normalized = ""
+        elif not rel.startswith(".."):
+            # Path is inside workspace_root - return relative path
+            normalized = rel.replace("\\", "/")
+            if is_dir and not normalized.endswith("/"):
+                normalized += "/"
+            return normalized, None
+    except ValueError:
+        pass
+    
+    # Path is OUTSIDE workspace_root - create symlink
+    os.makedirs(project_folder_abs, exist_ok=True)
+    
+    # Generate UUID and symlink name
+    uuid = get_or_create_external_mount_uuid(workspace_root, target_abs)
+    folder_name = os.path.basename(target_abs.rstrip(os.sep))
+    symlink_name = f"{folder_name}_{uuid}"
+    
+    # Create symlink in project folder
+    symlink_rel_path = create_symlink_in_project(project_folder_abs, symlink_name, target_abs)
+    
+    normalized = symlink_rel_path
+    external_link_info = (symlink_name, target_abs)
+    
+    return normalized, external_link_info
+
+
+def resolve_path(path_value: str, workspace_root: Optional[str] = None) -> str:
+    """
+    Resolve a workspace-relative path back into an absolute host path.
+    If the path is already absolute, it returns the normalized absolute path.
+    
+    Args:
+        path_value: A relative path (e.g., from .gt file) or absolute path
+        workspace_root: The workspace root to resolve relative to. If None, uses global WORKSPACE_DIR.
+    """
+    if not path_value:
+        return ""
+    
+    if workspace_root is None:
+        settings = get_settings()
+        workspace_root = os.path.abspath(settings.workspace_dir)
+    else:
+        workspace_root = os.path.abspath(workspace_root)
+        
+    if os.path.isabs(path_value):
+        return os.path.normpath(path_value)
+
+    return os.path.normpath(os.path.join(workspace_root, path_value))
+
+
+def get_all_external_mounts(workspace_root: str) -> dict[str, str]:
+    """
+    Get all external mounts registered for a specific workspace root.
+    
+    Returns:
+        dict mapping UUID → absolute path
+    """
+    workspace_abs = os.path.abspath(workspace_root)
+    result = {}
+    
+    for (ws_root, ext_path), uuid in _EXTERNAL_MOUNT_REGISTRY.items():
+        if ws_root == workspace_abs:
+            result[uuid] = ext_path
+    
+    return result
+
+
+def cleanup_external_mount_symlinks(project_folder: str) -> None:
+    """
+    Remove all symlinks in a project folder.
+    Call this when a project is deleted.
+    """
+    if not os.path.isdir(project_folder):
+        return
+    
+    for entry in os.listdir(project_folder):
+        entry_path = os.path.join(project_folder, entry)
+        if os.path.islink(entry_path):
+            os.unlink(entry_path)
+    
+    # Remove project folder if now empty
+    try:
+        if not os.listdir(project_folder):
+            os.rmdir(project_folder)
+    except OSError:
+        pass  # Folder not empty or other error
+
+
+def to_container_path(
+    rel_path: str,
+    workspace_root: Optional[str] = None,
+    external_mounts: Optional[dict[str, str]] = None,
+) -> str:
+    """
+    Convert a workspace-relative path to its absolute path inside the Docker container.
+    
+    Docker setup:
+    - workspace_root is mounted at /home/test/workspace
+    - external folders are mounted at /home/test/external/{uuid}/
+    
+    Args:
+        rel_path: Path relative to workspace_root (may be a symlink like 'projects/myproj/prots_abc123/')
+        workspace_root: The workspace root (absolute). If None, uses global WORKSPACE_DIR.
+        external_mounts: dict mapping UUID → absolute path (for resolving external mounts)
+    
+    Returns:
+        Absolute path inside container
+    """
+    if not rel_path:
+        return ""
+    
+    if workspace_root is None:
+        settings = get_settings()
+        workspace_root = os.path.abspath(settings.workspace_dir)
+    else:
+        workspace_root = os.path.abspath(workspace_root)
+    
+    # Clean up the path
+    clean_rel = rel_path.replace("\\", "/").lstrip("/")
+    
+    # Check if this path contains a symlink to an external folder
+    # Symlinks are in pattern: projects/{project_name}/{symlink_name}_{uuid}/
+    # We need to check if it's a symlink and resolve it
+    
+    # First, try to resolve it as a regular workspace path
+    host_path = os.path.join(workspace_root, clean_rel)
+    
+    # If it's a symlink, resolve to the target and find matching external mount
+    if os.path.islink(host_path):
+        target = os.path.realpath(host_path)
+        if external_mounts:
+            for uuid, ext_path in external_mounts.items():
+                if target.startswith(os.path.normpath(ext_path)):
+                    # This is an external mount - use container path
+                    relative_within_external = os.path.relpath(target, ext_path)
+                    return f"/home/test/external/{uuid}/{relative_within_external}".replace("\\", "/")
+    
+    # Regular workspace path
+    return f"/home/test/workspace/{clean_rel}"

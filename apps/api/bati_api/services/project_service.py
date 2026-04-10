@@ -16,8 +16,9 @@ Current responsibilities
 ------------------------
 - validate project names
 - list existing `.gt` projects
-- create new `.gt` project files
-- store lightweight side metadata used by the web application
+- create new `.gt` project files with workspace root support
+- store lightweight side metadata (workspace root, external links)
+- manage external file symlinks for projects
 """
 
 from __future__ import annotations
@@ -27,12 +28,18 @@ import os
 import re
 from dataclasses import dataclass
 
-from .workspace_service import ensure_workspace_structure
+from ..settings import get_settings
+from .workspace_service import (
+    ensure_workspace_structure,
+    normalize_path_for_project,
+    cleanup_external_mount_symlinks,
+)
 
 
 @dataclass(frozen=True)
 class ProjectCreateInput:
     project_name: str
+    workspace_root: str  # NEW: User-selected workspace root (required)
     results_path: str
     tbn_path: str
     prots_path: str
@@ -49,46 +56,178 @@ def validate_project_name(name: str) -> str:
     return name
 
 
+def validate_workspace_root(workspace_root: str) -> str:
+    """Validate that workspace_root is an absolute path and exists."""
+    path = os.path.abspath(workspace_root)
+    if not os.path.isdir(path):
+        raise ValueError(f"workspace_root must be an existing directory: {workspace_root}")
+    return path
+
+
 def list_gt_projects() -> list[str]:
+    """
+    List projects in the global WORKSPACE_DIR.
+    
+    Note: With per-project workspace roots, this lists projects only in the default
+    workspace. For listing projects across all workspace roots, use get_project_metadata()
+    to check the project's stored workspace_root.
+    """
     paths = ensure_workspace_structure()
     return sorted([f for f in os.listdir(paths.projects) if f.endswith(".gt")])
 
 
 def get_project_gt_path(project_name: str) -> str:
+    """Get path to project .gt file in the global WORKSPACE_DIR."""
     paths = ensure_workspace_structure()
     return os.path.join(paths.projects, f"{project_name}.gt")
 
 
-def create_gt_project(data: ProjectCreateInput) -> str:
+def get_project_metadata_path(project_name: str) -> str:
+    """Get path to project metadata .json file in the global WORKSPACE_DIR."""
     paths = ensure_workspace_structure()
-    name = validate_project_name(data.project_name)
+    return os.path.join(paths.projects, f"{project_name}.json")
 
-    gt_path = os.path.join(paths.projects, f"{name}.gt")
-    if os.path.exists(gt_path):
-        raise FileExistsError(f"Project {name} already exists.")
+
+def get_project_metadata(project_name: str) -> dict:
+    """
+    Load project metadata (workspace root, external links, etc).
+    """
+    meta_path = get_project_metadata_path(project_name)
+    if not os.path.exists(meta_path):
+        raise FileNotFoundError(f"Project metadata not found: {meta_path}")
     
+    with open(meta_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def create_gt_project(data: ProjectCreateInput) -> dict:
+    """
+    Create a new .gt project file with workspace root support.
+    
+    Returns:
+        Dictionary with keys: gt_path, json_path, workspace_root, external_links
+    """
+    name = validate_project_name(data.project_name)
+    workspace_root = validate_workspace_root(data.workspace_root)
+    
+    # Ensure global projects directory for metadata (for listing)
+    # Projects created with workspace_root store their .gt in {workspace_root}/projects/
+    # But we also store metadata in the global workspace for discovery
+    paths = ensure_workspace_structure()
+    
+    gt_path_global = os.path.join(paths.projects, f"{name}.gt")
+    if os.path.exists(gt_path_global):
+        raise FileExistsError(f"Project {name} already exists in global workspace.")
+    
+    # Compute actual .gt path location (in user's workspace_root)
+    gt_path_actual = os.path.join(workspace_root, "projects", f"{name}.gt")
+    os.makedirs(os.path.dirname(gt_path_actual), exist_ok=True)
+    
+    if os.path.exists(gt_path_actual):
+        raise FileExistsError(f"Project {name} already exists at {workspace_root}")
+    
+    # Project folder for symlinks
+    project_folder = os.path.join(workspace_root, "projects", name)
+    
+    # Normalize paths with symlink support
+    # Returns: (normalized_path, external_link_info) where external_link_info = (symlink_name, real_path)
+    res_path, res_external = normalize_path_for_project(
+        data.results_path, workspace_root, project_folder, is_dir=True
+    )
+    tbn_path, tbn_external = normalize_path_for_project(
+        data.tbn_path, workspace_root, project_folder, is_dir=True
+    )
+    prots_path, prots_external = normalize_path_for_project(
+        data.prots_path, workspace_root, project_folder, is_dir=True
+    )
+    nucs_path, nucs_external = normalize_path_for_project(
+        data.nucs_path, workspace_root, project_folder, is_dir=True
+    ) if data.nucs_path else ("", None)
+    db_path, db_external = normalize_path_for_project(
+        data.dbpath, workspace_root, project_folder, is_dir=False
+    )
+    
+    # Collect external links
+    external_links = {}
+    for symlink_info in [res_external, tbn_external, prots_external, nucs_external, db_external]:
+        if symlink_info:
+            symlink_name, real_path = symlink_info
+            external_links[symlink_name] = real_path
+    
+    # Write .gt file
     gt_lines = [
-        f"ppath={data.prots_path}",
+        f"ppath={prots_path}",
         f"nt_ext={data.nt_ext}",
-        f"tbnpath={data.tbn_path}",
+        f"tbnpath={tbn_path}",
         f"aa_ext={data.aa_ext}",
-        f"npath={data.nucs_path}",
-        f"dbpath={data.dbpath}",
-        f"basepath={data.results_path}",
+        f"npath={nucs_path}",
+        f"dbpath={db_path}",
+        f"basepath={res_path}",
     ]
-
-    with open(gt_path, "w", encoding="utf-8") as f:
+    
+    with open(gt_path_actual, "w", encoding="utf-8") as f:
         f.write("\n".join(gt_lines) + "\n")
-
-    # App-specific metadata. This does not create project folders or normalize paths;
-    # it only stores minimal metadata for the web application.
-    meta_path = os.path.join(paths.projects, f"{name}.json")
+    
+    # Store metadata in both global workspace (for discovery) and workspace_root
     meta = {
         "project_name": name,
-        "results_path": data.results_path
+        "workspace_root": workspace_root,
+        "results_path": res_path,
+        "external_links": external_links,
     }
-    with open(meta_path, "w", encoding="utf-8") as f:
+    
+    # Save to global workspace for project discovery
+    meta_path_global = os.path.join(paths.projects, f"{name}.json")
+    with open(meta_path_global, "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
         f.write("\n")
+    
+    # Also save to workspace_root for backup/consistency
+    meta_path_actual = os.path.join(workspace_root, "projects", f"{name}.json")
+    with open(meta_path_actual, "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=2)
+        f.write("\n")
+    
+    return {
+        "gt_path": gt_path_actual,
+        "json_path": meta_path_global,
+        "workspace_root": workspace_root,
+        "external_links": external_links,
+    }
 
-    return gt_path
+
+def delete_gt_project(project_name: str) -> None:
+    """
+    Delete a project and clean up its resources.
+    """
+    # Load metadata to find workspace_root
+    try:
+        metadata = get_project_metadata(project_name)
+        workspace_root = metadata.get("workspace_root")
+    except (FileNotFoundError, json.JSONDecodeError):
+        workspace_root = None
+    
+    # Clean up .gt file in actual workspace_root
+    if workspace_root:
+        gt_path_actual = os.path.join(workspace_root, "projects", f"{project_name}.gt")
+        if os.path.exists(gt_path_actual):
+            os.unlink(gt_path_actual)
+        
+        # Clean up metadata in workspace_root
+        meta_path_actual = os.path.join(workspace_root, "projects", f"{project_name}.json")
+        if os.path.exists(meta_path_actual):
+            os.unlink(meta_path_actual)
+        
+        # Clean up symlinks in project folder
+        project_folder = os.path.join(workspace_root, "projects", project_name)
+        cleanup_external_mount_symlinks(project_folder)
+    
+    # Clean up metadata in global workspace
+    paths = ensure_workspace_structure()
+    meta_path_global = os.path.join(paths.projects, f"{project_name}.json")
+    if os.path.exists(meta_path_global):
+        os.unlink(meta_path_global)
+    
+    gt_path_global = os.path.join(paths.projects, f"{project_name}.gt")
+    if os.path.exists(gt_path_global):
+        os.unlink(gt_path_global)
