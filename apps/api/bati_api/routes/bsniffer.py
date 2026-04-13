@@ -74,7 +74,7 @@ def _get_bsniffer_gene_tbn_path(project_name: str, gene_name: str) -> str:
     gt = read_gt(project_name)
     respath = gt.get("basepath")
     if not respath:
-        raise HTTPException(status_code=400, detail="Project .gt does not define 'tbnpath'")
+        raise HTTPException(status_code=400, detail="Project .gt does not define 'basepath'")
 
     try:
         project_metadata = get_project_metadata(project_name)
@@ -129,11 +129,35 @@ def _build_bsniffer_view_context(project_name: str, session_id: str, stdout: str
     }
 
 
+def _get_first_pending_gene(project_name: str) -> str | None:
+    """Get the name of the first pending gene, or None if all are processed."""
+    all_genes = get_all_bsniffer_genes(project_name)
+    for gene in all_genes:
+        if gene["status"] == "pending":
+            return gene["name"]
+    return None
+
+
 def _bsniffer_load_impl(gt_filename: str):
     project_name = _project_name_from_gt_filename(gt_filename)
 
+    # Find the first pending gene and load it directly
+    first_pending = _get_first_pending_gene(project_name)
+    if not first_pending:
+        raise HTTPException(
+            status_code=400,
+            detail="All genes have been processed (accepted or skipped). BSniffer workflow is complete."
+        )
+
     try:
-        session_id, _ = start_bsniffer_session(project_name, gt_filename)
+        project_metadata = get_project_metadata(project_name)
+    except Exception:
+        project_metadata = None
+
+    try:
+        session_id, _ = start_bsniffer_session(
+            project_name, gt_filename, gene_name=first_pending, project_metadata=project_metadata
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
