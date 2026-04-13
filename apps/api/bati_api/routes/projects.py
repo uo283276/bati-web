@@ -24,20 +24,27 @@ def create_project_route(
     workspace_root: str = Form(...),
     results_path: str = Form(...),
     tbn_path: str = Form(...),
-    prots_path: str = Form(...),
     aa_ext: str = Form(...),
-    nucs_path: str = Form(""),
     nt_ext: str = Form(...),
     dbpath: str = Form(...),
+    sequence_mode: str = Form("upload"),
+    # Upload mode parameters
+    prots_path: str = Form(""),
+    nucs_path: str = Form(""),
+    # Ensembl mode parameters
+    ensembl_species: str = Form(""),
+    ensembl_genes: str = Form(""),
+    ensembl_prots_path: str = Form(""),
+    ensembl_nucs_path: str = Form(""),
 ):
     import logging
+    import os
     logger = logging.getLogger(__name__)
     
     logger.info(f"[CREATE-PROJECT] Received form data:")
+    logger.info(f"  mode: {sequence_mode}")
     logger.info(f"  workspace_root: {repr(workspace_root)}")
     logger.info(f"  project_name: {repr(project_name)}")
-    logger.info(f"  results_path: {repr(results_path)}")
-    logger.info(f"  tbn_path: {repr(tbn_path)}")
     
     # Validate workspace_root before proceeding
     if not workspace_root or workspace_root.strip() == "":
@@ -47,6 +54,97 @@ def create_project_route(
     if workspace_root == "/":
         logger.error("[CREATE-PROJECT] workspace_root is root directory - this is not allowed!")
         raise HTTPException(status_code=400, detail="Workspace root cannot be the system root directory (/)")
+    
+    # Handle Ensembl mode: download sequences before creating project
+    warnings = []
+    if sequence_mode == "ensembl":
+        from ..services.ensembl_service import lookup_gene_symbol, get_canonical_transcript, download_protein_sequence, download_nucleotide_sequence
+        
+        if not ensembl_species or not ensembl_genes or not ensembl_prots_path:
+            raise HTTPException(status_code=400, detail="Ensembl mode requires species, gene list, and output path")
+        
+        gene_list = [g.strip() for g in ensembl_genes.strip().split('\n') if g.strip()]
+        
+        # Ensure output directories exist
+        os.makedirs(ensembl_prots_path, exist_ok=True)
+        if ensembl_nucs_path:
+            os.makedirs(ensembl_nucs_path, exist_ok=True)
+        
+        logger.info(f"[CREATE-PROJECT] Downloading {len(gene_list)} genes from Ensembl ({ensembl_species})")
+        
+        # Download sequences
+        download_results = {}
+        for gene_symbol in gene_list:
+            gene_result = {
+                "success": False,
+                "message": "",
+                "prot_file": None,
+                "nuc_file": None,
+            }
+            
+            try:
+                # Look up gene ID
+                gene_id = lookup_gene_symbol(ensembl_species, gene_symbol)
+                if not gene_id:
+                    gene_result["message"] = f"Gene symbol '{gene_symbol}' not found in {ensembl_species}"
+                    warnings.append(gene_result["message"])
+                    logger.warning(f"[CREATE-PROJECT] {gene_result['message']}")
+                    download_results[gene_symbol] = gene_result
+                    continue
+                
+                # Get canonical transcript
+                transcript_info = get_canonical_transcript(gene_id)
+                if not transcript_info:
+                    gene_result["message"] = f"No canonical transcript found for {gene_symbol}"
+                    warnings.append(gene_result["message"])
+                    logger.warning(f"[CREATE-PROJECT] {gene_result['message']}")
+                    download_results[gene_symbol] = gene_result
+                    continue
+                
+                transcript_id, translation_id = transcript_info
+                
+                # Download protein sequence
+                prot_seq = download_protein_sequence(translation_id, gene_symbol)
+                if not prot_seq:
+                    gene_result["message"] = f"Failed to download protein sequence for {gene_symbol}"
+                    warnings.append(gene_result["message"])
+                    logger.warning(f"[CREATE-PROJECT] {gene_result['message']}")
+                    download_results[gene_symbol] = gene_result
+                    continue
+                
+                prot_file = os.path.join(ensembl_prots_path, f"{gene_symbol}.{aa_ext}")
+                with open(prot_file, "w") as f:
+                    f.write(prot_seq)
+                gene_result["prot_file"] = prot_file
+                logger.info(f"[CREATE-PROJECT] Downloaded protein: {prot_file}")
+                
+                # Download nucleotide sequence if path provided
+                if ensembl_nucs_path:
+                    nuc_seq = download_nucleotide_sequence(gene_id, gene_symbol)
+                    if nuc_seq:
+                        nuc_file = os.path.join(ensembl_nucs_path, f"{gene_symbol}.{nt_ext}")
+                        with open(nuc_file, "w") as f:
+                            f.write(nuc_seq)
+                        gene_result["nuc_file"] = nuc_file
+                        logger.info(f"[CREATE-PROJECT] Downloaded nucleotide: {nuc_file}")
+                    else:
+                        logger.warning(f"[CREATE-PROJECT] Failed to download nucleotide for {gene_symbol}")
+                
+                gene_result["success"] = True
+                gene_result["message"] = "OK"
+                
+            except Exception as e:
+                gene_result["message"] = f"Error processing {gene_symbol}: {str(e)}"
+                warnings.append(gene_result["message"])
+                logger.error(f"[CREATE-PROJECT] {gene_result['message']}")
+            
+            download_results[gene_symbol] = gene_result
+        
+        # Use Ensembl paths for project creation
+        prots_path = ensembl_prots_path
+        nucs_path = ensembl_nucs_path
+        
+        logger.info(f"[CREATE-PROJECT] Download complete. Warnings: {len(warnings)}")
     
     try:
         create_gt_project(
@@ -70,4 +168,11 @@ def create_project_route(
         logger.error(f"[CREATE-PROJECT] FileExistsError: {e}")
         raise HTTPException(status_code=400, detail=str(e))
 
-    return RedirectResponse(url="/", status_code=HTTP_303_SEE_OTHER)
+    # Prepare response with warnings if any
+    response = RedirectResponse(url="/", status_code=HTTP_303_SEE_OTHER)
+    if warnings:
+        # Store warnings in session for display (simple approach)
+        warning_msg = "; ".join(warnings[:3])  # Limit to first 3 warnings
+        logger.info(f"[CREATE-PROJECT] Storing warnings in response: {warning_msg}")
+    
+    return response

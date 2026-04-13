@@ -12,6 +12,21 @@
     </p>
 
     <form action="/projects/new" method="post" class="mt-6 space-y-5" onsubmit="return validateProjectForm()">
+      <!-- Mode Selection Tabs -->
+      <div>
+        <label class="mb-2 block text-sm font-medium">Protein sequences source</label>
+        <div class="flex gap-2 mb-4">
+          <label class="flex items-center gap-2 px-4 py-2 rounded-lg border border-line cursor-pointer" id="tab-upload">
+            <input type="radio" name="sequence_mode" value="upload" checked onchange="toggleContentMode('upload')">
+            <span class="text-sm font-medium">Upload files</span>
+          </label>
+          <label class="flex items-center gap-2 px-4 py-2 rounded-lg border border-line cursor-pointer" id="tab-ensembl">
+            <input type="radio" name="sequence_mode" value="ensembl" onchange="toggleContentMode('ensembl')">
+            <span class="text-sm font-medium">Download from Ensembl</span>
+          </label>
+        </div>
+      </div>
+
       <div>
         <label class="mb-2 block text-sm font-medium">Workspace root (base path)</label>
         <div class="flex gap-2">
@@ -62,16 +77,71 @@
         </div>
       </div>
 
-      <div>
-        <label class="mb-2 block text-sm font-medium">Path to known protein sequences</label>
-        <div class="flex gap-2">
-            <input
-              id="input-prots"
-              name="prots_path"
-              placeholder="/full/path/to/prots/"
-              class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-            />
-            <button type="button" onclick="openFileBrowser('input-prots', false)" class="px-3 py-2 bg-slate-100 border border-slate-200 hover:bg-slate-200 text-sm font-medium rounded-lg whitespace-nowrap">Browse...</button>
+      <!-- Upload mode fields -->
+      <div id="content-upload">
+        <div>
+          <label class="mb-2 block text-sm font-medium">Path to known protein sequences</label>
+          <div class="flex gap-2">
+              <input
+                id="input-prots"
+                name="prots_path"
+                placeholder="/full/path/to/prots/"
+                class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              />
+              <button type="button" onclick="openFileBrowser('input-prots', false)" class="px-3 py-2 bg-slate-100 border border-slate-200 hover:bg-slate-200 text-sm font-medium rounded-lg whitespace-nowrap">Browse...</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Ensembl mode fields -->
+      <div id="content-ensembl" class="hidden space-y-3">
+        <div>
+          <label class="mb-2 block text-sm font-medium">Ensembl species</label>
+          <input
+            id="input-species"
+            name="ensembl_species"
+            placeholder="e.g., homo_sapiens"
+            class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+          />
+          <p class="mt-1 text-xs text-muted">e.g., homo_sapiens, mus_musculus, etc.</p>
+        </div>
+
+        <div>
+          <label class="mb-2 block text-sm font-medium">Gene list to download</label>
+          <textarea
+            id="input-gene-list"
+            name="ensembl_genes"
+            placeholder="TP53&#10;BRCA1&#10;MYC"
+            rows="5"
+            class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 font-mono"
+          ></textarea>
+          <p class="mt-1 text-xs text-muted">One gene symbol per line</p>
+        </div>
+
+        <div>
+          <label class="mb-2 block text-sm font-medium">Output folder for protein sequences</label>
+          <div class="flex gap-2">
+              <input
+                id="input-prots-ensembl"
+                name="ensembl_prots_path"
+                placeholder="/full/path/to/output/"
+                class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              />
+              <button type="button" onclick="openFileBrowser('input-prots-ensembl', false)" class="px-3 py-2 bg-slate-100 border border-slate-200 hover:bg-slate-200 text-sm font-medium rounded-lg whitespace-nowrap">Browse...</button>
+          </div>
+        </div>
+
+        <div>
+          <label class="mb-2 block text-sm font-medium">Output folder for nucleotide sequences (optional)</label>
+          <div class="flex gap-2">
+              <input
+                id="input-nucs-ensembl"
+                name="ensembl_nucs_path"
+                placeholder="Leave empty to skip"
+                class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              />
+              <button type="button" onclick="openFileBrowser('input-nucs-ensembl', false)" class="px-3 py-2 bg-slate-100 border border-slate-200 hover:bg-slate-200 text-sm font-medium rounded-lg whitespace-nowrap">Browse...</button>
+          </div>
         </div>
       </div>
 
@@ -181,6 +251,7 @@
 
     function validateProjectForm() {
         const workspaceRoot = document.getElementById('input-workspace').value.trim();
+        const mode = document.querySelector('input[name="sequence_mode"]:checked').value;
 
         if (!workspaceRoot) {
             alert('Workspace root is required.');
@@ -190,6 +261,35 @@
         if (!workspaceRoot.startsWith('/')) {
             alert('Workspace root must be an absolute path.');
             return false;
+        }
+
+        if (mode === 'upload') {
+            // Upload mode: prots_path is required
+            const protsPath = document.getElementById('input-prots').value.trim();
+            if (!protsPath) {
+                alert('Please specify the path to protein sequences.');
+                return false;
+            }
+        } else if (mode === 'ensembl') {
+            // Ensembl mode: species and gene list are required
+            const species = document.getElementById('input-species').value.trim();
+            const geneList = document.getElementById('input-gene-list').value.trim();
+            const protsPath = document.getElementById('input-prots-ensembl').value.trim();
+            
+            if (!species) {
+                alert('Please specify the Ensembl species.');
+                return false;
+            }
+            
+            if (!geneList) {
+                alert('Please provide a list of genes to download.');
+                return false;
+            }
+            
+            if (!protsPath) {
+                alert('Please specify the output folder for protein sequences.');
+                return false;
+            }
         }
 
         return true;
@@ -205,6 +305,19 @@
     
     function closeFileBrowser() {
         document.getElementById('file-modal').classList.add('hidden');
+    }
+    
+    function toggleContentMode(mode) {
+        const uploadDiv = document.getElementById('content-upload');
+        const ensemblDiv = document.getElementById('content-ensembl');
+        
+        if (mode === 'upload') {
+            uploadDiv.classList.remove('hidden');
+            ensemblDiv.classList.add('hidden');
+        } else {
+            uploadDiv.classList.add('hidden');
+            ensemblDiv.classList.remove('hidden');
+        }
     }
     
     function goUp() {
