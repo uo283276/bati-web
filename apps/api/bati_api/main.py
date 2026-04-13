@@ -18,7 +18,7 @@ from .routes import (
     bsniffer_router,
     runs_router,
     genetuner_router,
-
+    bgmix_router,
 )
 from .routes.local_fs import router as local_fs_router
 
@@ -30,6 +30,7 @@ app.include_router(tbex_router)
 app.include_router(bsniffer_router)
 app.include_router(runs_router)
 app.include_router(genetuner_router)
+app.include_router(bgmix_router)
 app.include_router(local_fs_router, prefix="/api/fs")
 
 

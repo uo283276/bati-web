@@ -98,7 +98,7 @@ def genetuner_start(
         raise HTTPException(status_code=500, detail=f"GeneTuner execution error: {exc}") from exc
 
     # Mark gene as started in the project JSON
-    json_path = os.path.join("workspace", "projects", f"{project_name}.json")
+    json_path = os.path.join("workspace", "projects", f"{project_name}.state.json")
     try:
         with open(json_path, "r") as f:
             data = json.load(f)
@@ -169,7 +169,7 @@ def genetuner_close(
     stop_genetuner_session(session_id)
 
     if gene:
-        json_path = os.path.join("workspace", "projects", f"{project_name}.json")
+        json_path = os.path.join("workspace", "projects", f"{project_name}.state.json")
         try:
             with open(json_path, "r") as f:
                 data = json.load(f)

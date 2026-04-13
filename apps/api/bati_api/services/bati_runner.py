@@ -79,8 +79,19 @@ class GeneTunerSession:
     created_at: float = field(default_factory=time.time)
     last_activity_at: float = field(default_factory=time.time)
 
+@dataclass
+class BgmixSession:
+    session_id: str
+    project_name: str
+    gt_filename: str
+    process: pexpect.spawn
+    transcript: str = ""
+    created_at: float = field(default_factory=time.time)
+    last_activity_at: float = field(default_factory=time.time)
+
 _BSNIFFER_SESSIONS: dict[str, BSnifferSession] = {}
 _GENETUNER_SESSIONS: dict[str, GeneTunerSession] = {}
+_BGMIX_SESSIONS: dict[str, BgmixSession] = {}
 
 
 def _extract_container_info(project_metadata: Optional[dict]) -> tuple[Optional[str], Optional[dict[str, str]]]:
@@ -606,3 +617,186 @@ def stop_genetuner_session(session_id: str) -> None:
         session.process.close(force=True)
     except Exception:
         pass
+
+
+def _append_bgmix_output(session: BgmixSession) -> None:
+    """Append pexpect output to BGmix session transcript."""
+    before = session.process.before
+    after = session.process.after
+
+    before_text = before if isinstance(before, str) else ""
+    after_text = after if isinstance(after, str) else ""
+
+    session.transcript += before_text + after_text
+    session.last_activity_at = time.time()
+
+
+def start_bgmix_session(
+    project_name: str,
+    gt_filename: str,
+    *,
+    timeout_s: Optional[int] = None,
+    project_metadata: Optional[dict] = None,
+) -> tuple[str, str]:
+    """
+    Start a BGmix session that loads an existing project.
+    
+    Returns:
+        Tuple of (session_id, initial_transcript)
+    """
+    if "/" in gt_filename or "\\" in gt_filename or not gt_filename.endswith(".gt"):
+        raise ValueError("Invalid project filename")
+
+    cleanup_stale_bgmix_sessions()
+
+    settings = get_settings()
+    timeout = timeout_s or settings.default_run_timeout_s
+
+    # BGmix is launched interactively and prompts for menu selection
+    cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bgmix"]
+    process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout)
+
+    session_id = str(uuid.uuid4())[:8]
+    session = BgmixSession(
+        session_id=session_id,
+        project_name=project_name,
+        gt_filename=gt_filename,
+        process=process,
+    )
+    _BGMIX_SESSIONS[session_id] = session
+    session.last_activity_at = time.time()
+
+    try:
+        # Wait for the welcome menu
+        process.expect(r"Please, choose an option:")
+        _append_bgmix_output(session)
+
+        # Select option 2: Load a project
+        process.sendline("2")
+        process.expect(r"Which project do you want to open\?")
+        _append_bgmix_output(session)
+
+        # Send project name (bare name, without .gt extension)
+        base_name = gt_filename[:-3] if gt_filename.endswith(".gt") else gt_filename
+        process.sendline(base_name)
+        
+        # Wait for BGmix to process or ask for continuation
+        try:
+            process.expect([r"Continue\? \(y/n\)", r"Done", pexpect.TIMEOUT], timeout=timeout)
+        except pexpect.TIMEOUT:
+            pass
+        
+        _append_bgmix_output(session)
+
+        # If asked for continuation, answer yes
+        if "Continue?" in session.transcript or "(y/n)" in session.transcript:
+            process.sendline("y")
+            try:
+                process.expect(r"Done", timeout=timeout * 2)
+            except pexpect.TIMEOUT:
+                pass
+            _append_bgmix_output(session)
+
+    except pexpect.TIMEOUT as e:
+        raise RuntimeError(
+            "BGmix did not reach expected prompt.\n\n"
+            f"Captured output:\n{session.transcript[-4000:]}"
+        ) from e
+
+    return session_id, session.transcript
+
+
+def get_bgmix_session(session_id: str) -> BgmixSession:
+    """Get an existing BGmix session by ID."""
+    session = _BGMIX_SESSIONS.get(session_id)
+    if session is None:
+        raise KeyError(f"Unknown BGmix session: {session_id}")
+    return session
+
+
+def send_bgmix_action(session_id: str, action_input: str, *, timeout_s: Optional[int] = None) -> str:
+    """
+    Send an action to an active BGmix session (e.g., answer interactive prompts).
+    
+    Returns:
+        Updated transcript
+    """
+    settings = get_settings()
+    timeout = timeout_s or settings.default_run_timeout_s
+
+    session = get_bgmix_session(session_id)
+    process = session.process
+    process.timeout = timeout
+
+    try:
+        process.sendline(action_input)
+        
+        # Wait for various possible response patterns
+        try:
+            process.expect([r"Done", r"Continue\? \(y/n\)", r"Please, choose", pexpect.TIMEOUT], timeout=timeout)
+        except pexpect.TIMEOUT:
+            pass
+        
+        _append_bgmix_output(session)
+
+    except pexpect.EOF as e:
+        raise RuntimeError(
+            "BGmix process ended unexpectedly.\n\n"
+            f"Captured output:\n{session.transcript[-4000:]}"
+        ) from e
+
+    return session.transcript
+
+
+def refresh_bgmix_session_output(session_id: str, timeout_s: float = 0.5) -> str:
+    """
+    Refresh the output from an active BGmix session (for polling live output).
+    
+    Returns:
+        Current transcript
+    """
+    session = get_bgmix_session(session_id)
+    session.process.timeout = timeout_s
+    try:
+        session.process.expect([r"Done", pexpect.TIMEOUT], timeout=timeout_s)
+        _append_bgmix_output(session)
+    except pexpect.TIMEOUT:
+        pass
+    except pexpect.EOF:
+        _append_bgmix_output(session)
+
+    return session.transcript
+
+
+def stop_bgmix_session(session_id: str) -> None:
+    """Stop and clean up a BGmix session."""
+    session = _BGMIX_SESSIONS.pop(session_id, None)
+    if session is None:
+        return
+
+    try:
+        if session.process.isalive():
+            session.process.sendline("3")  # Try exit option if available
+    except Exception:
+        pass
+
+    try:
+        session.process.close(force=True)
+    except Exception:
+        pass
+
+
+def cleanup_stale_bgmix_sessions(max_idle_s: float = 1800.0) -> None:
+    """Clean up stale BGmix sessions (idle > max_idle_s or dead processes)."""
+    now = time.time()
+    stale_ids: list[str] = []
+
+    for session_id, session in list(_BGMIX_SESSIONS.items()):
+        if not session.process.isalive():
+            stale_ids.append(session_id)
+            continue
+        if now - session.last_activity_at > max_idle_s:
+            stale_ids.append(session_id)
+
+    for session_id in stale_ids:
+        stop_bgmix_session(session_id)

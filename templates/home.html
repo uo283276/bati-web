@@ -71,6 +71,12 @@
             <form action="/projects/{{ p.filename }}/genetuner/auto" method="get" class="inline">
               <button type="submit" class="rounded-lg border border-line bg-emerald-50 text-emerald-700 px-3 py-2 text-sm font-medium hover:bg-emerald-100 shadow-sm transition-all focus:ring-2 focus:ring-emerald-200">Launch GeneTuner</button>
             </form>
+            {% if p.bgmix_ready %}
+            <a href="/projects/{{ p.filename }}/bgmix/start"
+              class="rounded-lg border border-line {% if p.bgmix_completed %}bg-amber-50 text-amber-700 hover:bg-amber-100 focus:ring-amber-200{% else %}bg-amber-100 text-amber-800 hover:bg-amber-200 focus:ring-amber-300{% endif %} px-3 py-2 text-sm font-medium shadow-sm transition-all focus:ring-2 inline-block">
+              {% if p.bgmix_completed %}✓ BGmix{% else %}● BGmix{% endif %}
+            </a>
+            {% endif %}
             <button type="button" onclick="document.getElementById('details-{{loop.index}}').classList.toggle('hidden'); document.getElementById('icon-{{loop.index}}').classList.toggle('rotate-180');" class="p-2 border border-line bg-white/50 text-slate-400 hover:text-slate-600 rounded-lg transition-transform hover:bg-slate-50">
               <svg id="icon-{{loop.index}}" xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
             </button>

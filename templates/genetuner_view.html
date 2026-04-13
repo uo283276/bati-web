@@ -53,10 +53,9 @@
       <div class="border-t border-slate-800 px-4 py-3 bg-[#0B101D] flex items-center justify-between">
           <div class="flex items-center gap-4 text-[10px] font-mono uppercase tracking-widest text-slate-500 font-bold">
               <span class="flex items-center gap-1.5"><div class="w-3 h-3 bg-blue-600 rounded-sm"></div> Active Exon</span>
-              <span class="flex items-center gap-1.5"><div class="w-3 h-3 bg-slate-700 rounded-sm"></div> Other Exon</span>
-              <span class="flex items-center gap-1.5"><div class="w-3 h-0.5 bg-emerald-500"></div> TBlastN Hit</span>
-              <span class="flex items-center gap-1.5"><div class="w-1 h-3 bg-red-500 rounded-sm"></div> Cursor</span>
-              <span class="flex items-center gap-1.5"><div class="w-3 h-3 bg-amber-500/30 rounded-sm border border-amber-500"></div> Aligned Frame</span>
+              <span class="flex items-center gap-1.5"><div class="w-3 h-0.5 bg-emerald-400"></div> TBlastN Match</span>
+              <span class="flex items-center gap-1.5"><div class="w-3 h-0.5 bg-red-400"></div> TBlastN Mismatch</span>
+              <span class="flex items-center gap-1.5"><div class="w-3 h-0.5 bg-amber-400"></div> TBlastN Gap</span>
           </div>
           <div id="gt-messages" class="text-amber-400 text-sm font-mono empty:hidden"></div>
       </div>
@@ -247,7 +246,6 @@
   const modeIndicator = document.getElementById('mode-indicator');
   const posDisplay = document.getElementById('position-display');
   
-  const VIEWPORT_BP = 500;
   let currentState = null;
   let showOtherFrames = false;
   let isExiting = false;
@@ -271,6 +269,20 @@
       'TAC':'Y', 'TAT':'Y', 'TAA':'*', 'TAG':'*',
       'TGC':'C', 'TGT':'C', 'TGA':'*', 'TGG':'W',
   };
+
+   
+  let VIEWPORT_BP = 500;
+
+  function updateViewportBP() {
+      const containerWidth = seqContainer.parentElement.clientWidth - 32; // subtract padding (p-4 = 16px each side)
+      const cellWidth = 14; // each nucleotide cell is 14px wide
+      const charsPerRow = Math.floor(containerWidth / cellWidth);
+      const visibleRows = Math.floor(seqContainer.parentElement.clientHeight / 60); // ~60px per row including AA labels
+      VIEWPORT_BP = charsPerRow * Math.max(visibleRows, 8); // at least 8 rows
+      renderSequence();
+  }
+
+  window.addEventListener('resize', updateViewportBP);
 
   function toggleOtherFrames() {
       showOtherFrames = !showOtherFrames;
@@ -629,31 +641,47 @@
           }
           
           if (isTblastnHit && hitQueryInfo) {
-              // Compare query_seq vs template_seq at this position to decide color
-              const hitOffset = internalPos - hitQueryInfo.from;
-              const qSeq = hitQueryInfo.query_seq || '';
-              const tSeq = hitQueryInfo.template_seq || '';
-              // query_seq/template_seq are codon-level (every 3 nt → 1 AA)
-              // But they are stored as protein strings. We match by AA index (hitOffset / 3 rounded down)
-              // For a per-nucleotide comparison we use per-AA: every 3 nts map to one query char
-              const aaIdx = Math.floor(hitOffset / 3);
-              const qChar = qSeq[aaIdx] || '';
-              const tChar = tSeq[aaIdx] || '';
-              // Green = match or both non-gap/non-space, Red = clear mismatch (different non-gap chars)
-              const isMatch = qChar && tChar && qChar !== '-' && tChar !== '-' && qChar.toUpperCase() === tChar.toUpperCase();
-              const isMismatch = qChar && tChar && qChar !== '-' && tChar !== '-' && qChar.toUpperCase() !== tChar.toUpperCase();
-              if (isMismatch) {
-                  borderClass = 'border-b-[3px] border-red-400';
-              } else if (isMatch) {
-                  borderClass = 'border-b-[3px] border-emerald-400';
-              } else {
-                  // Gap or unknown — use amber
-                  borderClass = 'border-b-[3px] border-amber-400';
-              }
-          } else if (isTblastnHit) {
-              borderClass = 'border-b-[3px] border-emerald-400';
-          }
+            const hitOffset = internalPos - hitQueryInfo.from;
+            const qSeq = hitQueryInfo.query_seq || '';
+            const tSeq = hitQueryInfo.template_seq || '';
 
+            // Walk alignment columns: non-gap in template = 3 nt consumed.
+            // Gap in template = query insertion, 0 nt consumed but column still exists.
+            let ntCount = 0;
+            let aaCol = -1;
+            for (let c = 0; c < tSeq.length; c++) {
+                if (tSeq[c] !== '-') {
+                    // This column consumes 3 genomic nucleotides
+                    if (hitOffset >= ntCount && hitOffset < ntCount + 3) {
+                        aaCol = c;
+                        break;
+                    }
+                    ntCount += 3;
+                }
+                // Gap in template: query insertion — column exists but consumes 0 nt.
+                // We don't set aaCol here because this position doesn't map to any
+                // genomic nucleotide; it only exists in the query protein.
+            }
+
+            const qChar = aaCol >= 0 ? (qSeq[aaCol] || '') : '';
+            const tChar = aaCol >= 0 ? (tSeq[aaCol] || '') : '';
+
+            const isMatch    = qChar && tChar && qChar !== '-' && tChar !== '-'
+                              && qChar.toUpperCase() === tChar.toUpperCase();
+            const isMismatch = qChar && tChar && qChar !== '-' && tChar !== '-'
+                              && qChar.toUpperCase() !== tChar.toUpperCase();
+
+            if (isMismatch) {
+                borderClass = 'border-b-[3px] border-red-400';
+            } else if (isMatch) {
+                borderClass = 'border-b-[3px] border-emerald-400';
+            } else {
+                // Gap in query (subject insertion) or unmapped — amber
+                borderClass = 'border-b-[3px] border-amber-400';
+            }
+        } else if (isTblastnHit) {
+            borderClass = 'border-b-[3px] border-emerald-400';
+        }
           if (isCursor) {
               extraClass = 'ring-2 ring-white/70 ring-inset z-10';
           }
@@ -889,6 +917,7 @@
   });
 
   // ===== Boot =====
+  updateViewportBP();
   startSession();
 
 </script>

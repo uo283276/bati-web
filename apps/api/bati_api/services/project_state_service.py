@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from typing import Any
 
 from .gt_service import read_gt
@@ -191,3 +192,86 @@ def clear_genetuner_draft(project_name: str, gene_name: str) -> None:
     if gene and isinstance(gene, dict):
         gene.pop("genetuner_draft", None)
         _write_project_state(project_name, data)
+
+
+# ---------------------------------
+# BGmix State Management
+# ---------------------------------
+
+def mark_bgmix_started(project_name: str) -> None:
+    """Record that BGmix execution has started."""
+    data = _ensure_project_state(project_name)
+    
+    data["bgmix_started"] = True
+    data["bgmix_completed"] = False
+    data["bgmix_start_time"] = time.time()
+    
+    _write_project_state(project_name, data)
+
+
+def record_bgmix_completion(
+    project_name: str,
+    *,
+    status: str = "completed",
+    summary_file_path: str | None = None,
+    stdout: str = "",
+    stderr: str = "",
+) -> None:
+    """
+    Record that BGmix execution has completed.
+    
+    Args:
+        project_name: The project name
+        status: Completion status ('completed', 'error', 'partial')
+        summary_file_path: Path to the generated blast_summary.html
+        stdout: BGmix stdout output
+        stderr: BGmix stderr output
+    """
+    data = _ensure_project_state(project_name)
+    
+    data["bgmix_completed"] = True
+    data["bgmix_completion_time"] = time.time()
+    data["bgmix_status"] = status
+    data["bgmix_summary_path"] = summary_file_path
+    data["bgmix_stdout"] = stdout
+    data["bgmix_stderr"] = stderr
+    
+    _write_project_state(project_name, data)
+
+
+def get_bgmix_state(project_name: str) -> dict[str, Any]:
+    """
+    Get the current BGmix state for a project.
+    
+    Returns:
+        Dictionary with keys: started, completed, status, summary_path, start_time, completion_time
+    """
+    data = _ensure_project_state(project_name)
+    
+    return {
+        "started": data.get("bgmix_started", False),
+        "completed": data.get("bgmix_completed", False),
+        "status": data.get("bgmix_status", "unknown"),
+        "summary_path": data.get("bgmix_summary_path"),
+        "start_time": data.get("bgmix_start_time"),
+        "completion_time": data.get("bgmix_completion_time"),
+        "stdout": data.get("bgmix_stdout", ""),
+        "stderr": data.get("bgmix_stderr", ""),
+    }
+
+
+def is_project_ready_for_bgmix(project_name: str) -> bool:
+    """
+    Check if a project is ready to run BGmix.
+    
+    A project is ready if at least one gene has been accepted through BSniffer.
+    """
+    data = _ensure_project_state(project_name)
+    genes = data.get("genes", {})
+    
+    # Check if at least one gene has "accepted" status
+    for gene_info in genes.values():
+        if isinstance(gene_info, dict) and gene_info.get("status") == "accepted":
+            return True
+    
+    return False

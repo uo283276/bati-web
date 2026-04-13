@@ -6,7 +6,7 @@ from fastapi.templating import Jinja2Templates
 
 from ..services.project_service import list_gt_projects
 
-from ..services.project_state_service import get_all_bsniffer_genes
+from ..services.project_state_service import get_all_bsniffer_genes, get_bgmix_state, is_project_ready_for_bgmix
 
 templates = Jinja2Templates(directory="templates")
 router = APIRouter()
@@ -26,6 +26,10 @@ def home(request: Request):
         except Exception:
             # Fallback if tbn dir not yet created or other error
             genes = []
+        
+        # Get BGmix state
+        bgmix_state = get_bgmix_state(project_name)
+        bgmix_ready = is_project_ready_for_bgmix(project_name)
             
         total = len(genes)
         accepted = sum(1 for g in genes if g.get("status") == "accepted")
@@ -42,7 +46,10 @@ def home(request: Request):
                 "pending": pending,
                 "completed": accepted + skipped
             },
-            "genes": genes
+            "genes": genes,
+            "bgmix_ready": bgmix_ready,
+            "bgmix_completed": bgmix_state.get("completed", False),
+            "bgmix_started": bgmix_state.get("started", False),
         })
 
     return templates.TemplateResponse("home.html", {"request": request, "projects": projects})
