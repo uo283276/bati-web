@@ -63,82 +63,105 @@ def create_project_route(
         if not ensembl_species or not ensembl_genes or not ensembl_prots_path:
             raise HTTPException(status_code=400, detail="Ensembl mode requires species, gene list, and output path")
         
-        gene_list = [g.strip() for g in ensembl_genes.strip().split('\n') if g.strip()]
+        # Parse inputs
+        species_list = [s.strip() for s in ensembl_species.split(',') if s.strip()]
+        # Split gene input by double-newlines (blank lines)
+        gene_blocks = [block.strip() for block in ensembl_genes.replace('\r\n', '\n').split('\n\n') if block.strip()]
+        
+        if len(species_list) != len(gene_blocks):
+            warning_msg = f"Number of species ({len(species_list)}) does not match number of gene blocks ({len(gene_blocks)})"
+            warnings.append(warning_msg)
+            logger.warning(f"[CREATE-PROJECT] {warning_msg}")
+            # If there's a mismatch, we'll try to process what we can by zipping them
         
         # Ensure output directories exist
         os.makedirs(ensembl_prots_path, exist_ok=True)
         if ensembl_nucs_path:
             os.makedirs(ensembl_nucs_path, exist_ok=True)
-        
-        logger.info(f"[CREATE-PROJECT] Downloading {len(gene_list)} genes from Ensembl ({ensembl_species})")
-        
-        # Download sequences
+            
+        def get_species_prefix(species_name: str) -> str:
+            sn = species_name.strip().lower()
+            parts = sn.split('_')
+            if len(parts) >= 2:
+                return f"{parts[0][0]}{parts[1][:2]}"
+            elif len(sn) >= 3:
+                return sn[:3]
+            return sn
+
         download_results = {}
-        for gene_symbol in gene_list:
-            gene_result = {
-                "success": False,
-                "message": "",
-                "prot_file": None,
-                "nuc_file": None,
-            }
+        
+        for current_species, gene_block in zip(species_list, gene_blocks):
+            prefix = get_species_prefix(current_species)
+            gene_list = [g.strip() for g in gene_block.split('\n') if g.strip()]
             
-            try:
-                # Look up gene ID
-                gene_id = lookup_gene_symbol(ensembl_species, gene_symbol)
-                if not gene_id:
-                    gene_result["message"] = f"Gene symbol '{gene_symbol}' not found in {ensembl_species}"
-                    warnings.append(gene_result["message"])
-                    logger.warning(f"[CREATE-PROJECT] {gene_result['message']}")
-                    download_results[gene_symbol] = gene_result
-                    continue
-                
-                # Get canonical transcript
-                transcript_info = get_canonical_transcript(gene_id)
-                if not transcript_info:
-                    gene_result["message"] = f"No canonical transcript found for {gene_symbol}"
-                    warnings.append(gene_result["message"])
-                    logger.warning(f"[CREATE-PROJECT] {gene_result['message']}")
-                    download_results[gene_symbol] = gene_result
-                    continue
-                
-                transcript_id, translation_id = transcript_info
-                
-                # Download protein sequence
-                prot_seq = download_protein_sequence(translation_id, gene_symbol)
-                if not prot_seq:
-                    gene_result["message"] = f"Failed to download protein sequence for {gene_symbol}"
-                    warnings.append(gene_result["message"])
-                    logger.warning(f"[CREATE-PROJECT] {gene_result['message']}")
-                    download_results[gene_symbol] = gene_result
-                    continue
-                
-                prot_file = os.path.join(ensembl_prots_path, f"{gene_symbol}.{aa_ext}")
-                with open(prot_file, "w") as f:
-                    f.write(prot_seq)
-                gene_result["prot_file"] = prot_file
-                logger.info(f"[CREATE-PROJECT] Downloaded protein: {prot_file}")
-                
-                # Download nucleotide sequence if path provided
-                if ensembl_nucs_path:
-                    nuc_seq = download_nucleotide_sequence(gene_id, gene_symbol)
-                    if nuc_seq:
-                        nuc_file = os.path.join(ensembl_nucs_path, f"{gene_symbol}.{nt_ext}")
-                        with open(nuc_file, "w") as f:
-                            f.write(nuc_seq)
-                        gene_result["nuc_file"] = nuc_file
-                        logger.info(f"[CREATE-PROJECT] Downloaded nucleotide: {nuc_file}")
-                    else:
-                        logger.warning(f"[CREATE-PROJECT] Failed to download nucleotide for {gene_symbol}")
-                
-                gene_result["success"] = True
-                gene_result["message"] = "OK"
-                
-            except Exception as e:
-                gene_result["message"] = f"Error processing {gene_symbol}: {str(e)}"
-                warnings.append(gene_result["message"])
-                logger.error(f"[CREATE-PROJECT] {gene_result['message']}")
+            logger.info(f"[CREATE-PROJECT] Downloading {len(gene_list)} genes from Ensembl ({current_species}, prefix: {prefix})")
             
-            download_results[gene_symbol] = gene_result
+            for gene_symbol in gene_list:
+                prefixed_gene = f"{prefix}_{gene_symbol}"
+                gene_result = {
+                    "success": False,
+                    "message": "",
+                    "prot_file": None,
+                    "nuc_file": None,
+                }
+                
+                try:
+                    # Look up gene ID
+                    gene_id = lookup_gene_symbol(current_species, gene_symbol)
+                    if not gene_id:
+                        gene_result["message"] = f"Gene symbol '{gene_symbol}' not found in {current_species}"
+                        warnings.append(gene_result["message"])
+                        logger.warning(f"[CREATE-PROJECT] {gene_result['message']}")
+                        download_results[prefixed_gene] = gene_result
+                        continue
+                    
+                    # Get canonical transcript
+                    transcript_info = get_canonical_transcript(gene_id)
+                    if not transcript_info:
+                        gene_result["message"] = f"No canonical transcript found for {gene_symbol}"
+                        warnings.append(gene_result["message"])
+                        logger.warning(f"[CREATE-PROJECT] {gene_result['message']}")
+                        download_results[prefixed_gene] = gene_result
+                        continue
+                    
+                    transcript_id, translation_id = transcript_info
+                    
+                    # Download protein sequence
+                    prot_seq = download_protein_sequence(translation_id, prefixed_gene)
+                    if not prot_seq:
+                        gene_result["message"] = f"Failed to download protein sequence for {gene_symbol}"
+                        warnings.append(gene_result["message"])
+                        logger.warning(f"[CREATE-PROJECT] {gene_result['message']}")
+                        download_results[prefixed_gene] = gene_result
+                        continue
+                    
+                    prot_file = os.path.join(ensembl_prots_path, f"{prefixed_gene}.{aa_ext}")
+                    with open(prot_file, "w") as f:
+                        f.write(prot_seq)
+                    gene_result["prot_file"] = prot_file
+                    logger.info(f"[CREATE-PROJECT] Downloaded protein: {prot_file}")
+                    
+                    # Download nucleotide sequence if path provided
+                    if ensembl_nucs_path:
+                        nuc_seq = download_nucleotide_sequence(gene_id, prefixed_gene)
+                        if nuc_seq:
+                            nuc_file = os.path.join(ensembl_nucs_path, f"{prefixed_gene}.{nt_ext}")
+                            with open(nuc_file, "w") as f:
+                                f.write(nuc_seq)
+                            gene_result["nuc_file"] = nuc_file
+                            logger.info(f"[CREATE-PROJECT] Downloaded nucleotide: {nuc_file}")
+                        else:
+                            logger.warning(f"[CREATE-PROJECT] Failed to download nucleotide for {gene_symbol}")
+                    
+                    gene_result["success"] = True
+                    gene_result["message"] = "OK"
+                    
+                except Exception as e:
+                    gene_result["message"] = f"Error processing {gene_symbol} ({current_species}): {str(e)}"
+                    warnings.append(gene_result["message"])
+                    logger.error(f"[CREATE-PROJECT] {gene_result['message']}")
+                
+                download_results[prefixed_gene] = gene_result
         
         # Use Ensembl paths for project creation
         prots_path = ensembl_prots_path

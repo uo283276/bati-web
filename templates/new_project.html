@@ -97,25 +97,45 @@
       <div id="content-ensembl" class="hidden space-y-3">
         <div>
           <label class="mb-2 block text-sm font-medium">Ensembl species</label>
+          <div class="relative mb-3">
+            <input 
+              type="text" 
+              id="species-search" 
+              placeholder="Search Ensembl species (e.g. human, mouse)..." 
+              class="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-accent focus:bg-white focus:ring-1 focus:ring-accent transition-all" 
+              autocomplete="off" 
+            />
+            <div id="species-autocomplete-results" class="absolute z-10 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-xl hidden max-h-[250px] overflow-y-auto"></div>
+          </div>
           <input
             id="input-species"
             name="ensembl_species"
-            placeholder="e.g., homo_sapiens"
+            placeholder="homo_sapiens, mus_musculus"
             class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
           />
-          <p class="mt-1 text-xs text-muted">e.g., homo_sapiens, mus_musculus, etc.</p>
+          <p class="mt-1 text-xs text-muted">Comma-separated if multiple (e.g., homo_sapiens, mus_musculus)</p>
         </div>
 
         <div>
           <label class="mb-2 block text-sm font-medium">Gene list to download</label>
+          <div class="relative mb-3">
+            <input 
+              type="text" 
+              id="gene-search" 
+              placeholder="Search for a gene to add..." 
+              class="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-accent focus:bg-white focus:ring-1 focus:ring-accent transition-all" 
+              autocomplete="off" 
+            />
+            <div id="gene-autocomplete-results" class="absolute z-10 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-xl hidden max-h-[250px] overflow-y-auto"></div>
+          </div>
           <textarea
             id="input-gene-list"
             name="ensembl_genes"
-            placeholder="TP53&#10;BRCA1&#10;MYC"
-            rows="5"
+            placeholder="TP53&#10;BRCA1&#10;&#10;Trp53&#10;Brca1"
+            rows="6"
             class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 font-mono"
           ></textarea>
-          <p class="mt-1 text-xs text-muted">One gene symbol per line</p>
+          <p class="mt-1 text-xs text-muted">One gene symbol per line. Separate genes from different species using a blank line.</p>
         </div>
 
         <div>
@@ -415,6 +435,169 @@
             listContainer.innerHTML = `<div class="p-4 text-center text-red-500 text-sm">Error: ${err.message}</div>`;
         }
     }
+
+    // --- Species Autocomplete logic ---
+    const speciesSearchInput = document.getElementById('species-search');
+    const speciesResultsDiv = document.getElementById('species-autocomplete-results');
+    const speciesInput = document.getElementById('input-species');
+    
+    let allSpecies = null;
+    let fetchingSpecies = false;
+
+    if (speciesSearchInput) {
+        speciesSearchInput.addEventListener('input', async (e) => {
+            const query = e.target.value.trim().toLowerCase();
+            if (query.length < 2) {
+                speciesResultsDiv.classList.add('hidden');
+                return;
+            }
+
+            // Fetch lazily once
+            if (!allSpecies && !fetchingSpecies) {
+                fetchingSpecies = true;
+                speciesResultsDiv.innerHTML = '<div class="px-3 py-2 text-sm text-slate-500 text-center">Loading Ensembl species...</div>';
+                speciesResultsDiv.classList.remove('hidden');
+                try {
+                    const res = await fetch('https://rest.ensembl.org/info/species?content-type=application/json');
+                    if (res.ok) {
+                        const data = await res.json();
+                        allSpecies = data.species;
+                    }
+                } catch (err) {
+                    console.error('Error fetching species:', err);
+                }
+                fetchingSpecies = false;
+            }
+
+            if (!allSpecies) return; // Still loading or failed
+
+            const matches = allSpecies.filter(s => 
+                (s.name && s.name.toLowerCase().includes(query)) || 
+                (s.display_name && s.display_name.toLowerCase().includes(query)) ||
+                (s.common_name && s.common_name.toLowerCase().includes(query))
+            ).slice(0, 10);
+
+            if (matches.length > 0) {
+                speciesResultsDiv.innerHTML = matches.map(s => `
+                    <div class="px-3 py-2 cursor-pointer hover:bg-slate-50 border-b border-slate-100 last:border-0 species-item" data-name="${s.name}">
+                        <div class="font-medium text-slate-800">${s.name}</div>
+                        <div class="text-xs text-slate-500 truncate mt-0.5">${s.display_name || s.common_name || ''}</div>
+                    </div>
+                `).join('');
+                speciesResultsDiv.classList.remove('hidden');
+
+                // Add click listeners
+                document.querySelectorAll('.species-item').forEach(item => {
+                    item.addEventListener('click', () => {
+                        const name = item.getAttribute('data-name');
+                        let currentText = speciesInput.value.trim();
+                        
+                        if (currentText.length > 0) {
+                            if (!currentText.endsWith(',')) {
+                                currentText += ', ';
+                            } else {
+                                currentText += ' ';
+                            }
+                        }
+                        currentText += name;
+                        speciesInput.value = currentText;
+                        
+                        speciesSearchInput.value = '';
+                        speciesResultsDiv.classList.add('hidden');
+                        speciesInput.focus();
+                    });
+                });
+            } else {
+                speciesResultsDiv.innerHTML = '<div class="px-3 py-2 text-sm text-slate-500 text-center">No matching species found</div>';
+                speciesResultsDiv.classList.remove('hidden');
+            }
+        });
+
+        // Hide dropdown when clicking outside
+        document.addEventListener('click', (e) => {
+            if (speciesSearchInput && !speciesSearchInput.contains(e.target) && !speciesResultsDiv.contains(e.target)) {
+                speciesResultsDiv.classList.add('hidden');
+            }
+        });
+    }
+
+    // --- Gene Autocomplete logic ---
+    const geneSearchInput = document.getElementById('gene-search');
+    const geneResultsDiv = document.getElementById('gene-autocomplete-results');
+    const geneTextarea = document.getElementById('input-gene-list');
+    let debounceTimeout = null;
+
+    if (geneSearchInput) {
+        geneSearchInput.addEventListener('input', (e) => {
+            const query = e.target.value.trim();
+            if (query.length < 2) {
+                geneResultsDiv.classList.add('hidden');
+                return;
+            }
+
+            clearTimeout(debounceTimeout);
+            debounceTimeout = setTimeout(async () => {
+                try {
+                    const res = await fetch(`https://mygene.info/v3/query?q=symbol:${query}*&fetch_all=false&fields=symbol,name&size=10`);
+                    if (!res.ok) throw new Error('Network response was not ok');
+                    const data = await res.json();
+                    
+                    if (data.hits && data.hits.length > 0) {
+                        // Extract unique symbols
+                        const uniqueSymbols = [];
+                        const uniqueHits = [];
+                        for (const hit of data.hits) {
+                            if (hit.symbol && !uniqueSymbols.includes(hit.symbol)) {
+                                uniqueSymbols.push(hit.symbol);
+                                uniqueHits.push(hit);
+                            }
+                        }
+
+                        geneResultsDiv.innerHTML = uniqueHits.map(hit => `
+                            <div class="px-3 py-2 cursor-pointer hover:bg-slate-50 border-b border-slate-100 last:border-0 gene-item" data-symbol="${hit.symbol}">
+                                <div class="font-medium text-slate-800">${hit.symbol}</div>
+                                <div class="text-xs text-slate-500 truncate mt-0.5">${hit.name || ''}</div>
+                            </div>
+                        `).join('');
+                        geneResultsDiv.classList.remove('hidden');
+
+                        // Add click listeners
+                        document.querySelectorAll('.gene-item').forEach(item => {
+                            item.addEventListener('click', () => {
+                                const symbol = item.getAttribute('data-symbol');
+                                let currentText = geneTextarea.value;
+                                
+                                // Append appropriately
+                                if (currentText.length > 0 && !currentText.endsWith('\n')) {
+                                    currentText += '\n';
+                                }
+                                currentText += symbol + '\n';
+                                geneTextarea.value = currentText;
+                                
+                                // Clear
+                                geneSearchInput.value = '';
+                                geneResultsDiv.classList.add('hidden');
+                                geneTextarea.focus();
+                            });
+                        });
+                    } else {
+                        geneResultsDiv.innerHTML = '<div class="px-3 py-2 text-sm text-slate-500 text-center">No matching genes found</div>';
+                        geneResultsDiv.classList.remove('hidden');
+                    }
+                } catch (error) {
+                    console.error('Error fetching gene data:', error);
+                }
+            }, 300); // 300ms debounce
+        });
+
+        // Hide dropdown when clicking outside
+        document.addEventListener('click', (e) => {
+            if (!geneSearchInput.contains(e.target) && !geneResultsDiv.contains(e.target)) {
+                geneResultsDiv.classList.add('hidden');
+            }
+        });
+    }
+
 </script>
 
 {% endblock %}
