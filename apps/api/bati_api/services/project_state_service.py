@@ -135,6 +135,22 @@ def mark_gene_skipped(project_name: str, gene_name: str) -> None:
     _write_project_state(project_name, data)
 
 
+def mark_gene_no_hits(project_name: str, gene_name: str) -> None:
+    data = _ensure_project_state(project_name)
+
+    data.setdefault("genes", {})
+    gene_entry = data["genes"].get(gene_name, {})
+    if not isinstance(gene_entry, dict):
+        gene_entry = {}
+
+    gene_entry["status"] = "no_hits"
+    gene_entry["ready_for_genetuner"] = False
+
+    data["genes"][gene_name] = gene_entry
+
+    _write_project_state(project_name, data)
+
+
 def get_all_bsniffer_genes(project_name: str) -> list[dict[str, Any]]:
     """
     Returns a list of all genes for the project to display in BSniffer,

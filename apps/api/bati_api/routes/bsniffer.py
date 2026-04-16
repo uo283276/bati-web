@@ -16,7 +16,7 @@ from ..services.bati_runner import (
 )
 from ..services.gt_service import read_gt
 from ..services.project_service import get_project_metadata
-from ..services.project_state_service import mark_gene_skipped, record_bsniffer_acceptance, get_all_bsniffer_genes
+from ..services.project_state_service import mark_gene_skipped, mark_gene_no_hits, record_bsniffer_acceptance, get_all_bsniffer_genes
 from ..services.workspace_service import resolve_path
 from ..settings import get_settings
 
@@ -138,15 +138,19 @@ def _get_first_pending_gene(project_name: str) -> str | None:
     return None
 
 
-def _bsniffer_load_impl(gt_filename: str):
+def _bsniffer_load_impl(gt_filename: str, msg: str | None = None):
     project_name = _project_name_from_gt_filename(gt_filename)
 
     # Find the first pending gene and load it directly
     first_pending = _get_first_pending_gene(project_name)
     if not first_pending:
-        raise HTTPException(
-            status_code=400,
-            detail="All genes have been processed (accepted or skipped). BSniffer workflow is complete."
+        url = "/?msg=No+pending+genes+left."
+        if msg:
+            import urllib.parse
+            url = f"/?msg={urllib.parse.quote(f'No pending genes left. {msg}')}"
+        return RedirectResponse(
+            status_code=303,
+            url=url
         )
 
     try:
@@ -159,19 +163,33 @@ def _bsniffer_load_impl(gt_filename: str):
             project_name, gt_filename, gene_name=first_pending, project_metadata=project_metadata
         )
     except ValueError as e:
+        if str(e).startswith("NO_HITS_FOUND"):
+            mark_gene_no_hits(project_name, first_pending)
+            new_msg = f"No hits found for {first_pending}, automatically passed."
+            comb_msg = f"{msg} {new_msg}" if msg else new_msg
+            import urllib.parse
+            # Auto-skip to the next pending gene by redirecting to this same endpoint
+            return RedirectResponse(
+                url=f"/projects/{gt_filename}/bsniffer-load?msg={urllib.parse.quote(comb_msg)}", status_code=303
+            )
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"BSniffer execution error: {e}")
 
+    url_base = f"/projects/{project_name}/bsniffer/view?session_id={session_id}"
+    if msg:
+        import urllib.parse
+        url_base += f"&msg={urllib.parse.quote(msg)}"
+
     return RedirectResponse(
-        url=f"/projects/{project_name}/bsniffer/view?session_id={session_id}",
+        url=url_base,
         status_code=303,
     )
 
 
 @router.get("/projects/{gt_filename}/bsniffer-load")
-def bsniffer_load_get(gt_filename: str):
-    return _bsniffer_load_impl(gt_filename)
+def bsniffer_load_get(gt_filename: str, msg: str | None = None):
+    return _bsniffer_load_impl(gt_filename, msg=msg)
 
 
 @router.post("/projects/{gt_filename}/bsniffer-load")
@@ -192,6 +210,11 @@ def bsniffer_load_gene(gt_filename: str, gene_name: str = Form(...)):
     try:
         session_id, _ = start_bsniffer_session(project_name, gt_filename, gene_name=gene_name, project_metadata=project_metadata)
     except ValueError as e:
+        if str(e).startswith("NO_HITS_FOUND"):
+            mark_gene_no_hits(project_name, gene_name)
+            return RedirectResponse(
+                url=f"/projects/{gt_filename}/bsniffer-load?msg=No+hits+found+for+{gene_name},+automatically+passed.", status_code=303
+            )
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"BSniffer execution error for gene '{gene_name}': {e}")
@@ -203,7 +226,7 @@ def bsniffer_load_gene(gt_filename: str, gene_name: str = Form(...)):
 
 
 @router.get("/projects/{project_name}/bsniffer/view", response_class=HTMLResponse)
-def bsniffer_view(request: Request, project_name: str, session_id: str):
+def bsniffer_view(request: Request, project_name: str, session_id: str, msg: str | None = None):
     try:
         get_bsniffer_session(session_id)
     except KeyError:

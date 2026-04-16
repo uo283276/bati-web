@@ -34,6 +34,7 @@ def home(request: Request):
         total = len(genes)
         accepted = sum(1 for g in genes if g.get("status") == "accepted")
         skipped = sum(1 for g in genes if g.get("status") == "skipped")
+        no_hits = sum(1 for g in genes if g.get("status") == "no_hits")
         pending = sum(1 for g in genes if g.get("status") == "pending")
         
         projects.append({
@@ -43,8 +44,9 @@ def home(request: Request):
                 "total": total,
                 "accepted": accepted,
                 "skipped": skipped,
+                "no_hits": no_hits,
                 "pending": pending,
-                "completed": accepted + skipped
+                "completed": accepted + skipped + no_hits
             },
             "genes": genes,
             "bgmix_ready": bgmix_ready,

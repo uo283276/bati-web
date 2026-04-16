@@ -1,0 +1,2284 @@
+#!/usr/bin/perl -w
+
+eval 'exec /usr/bin/perl -w -S $0 ${1+"$@"}'
+    if 0; # not running under some shell
+
+use Storable;
+use Pod::Usage;
+use strict;
+use vBIO::BATI;
+
+
+my $bftr = vBIO::BATI->new('Bsniffer');
+
+my %matrix = load_matrix("tbn_matrix");
+
+my $stag          = 1;
+my %settings      = ();
+
+# Very simple options manager
+
+my %opts = ();
+
+foreach my $arg (@ARGV){
+  if ($arg =~ /\-(.+)=(.+)/){
+    push @{$opts{'options'}}, $arg;
+  }
+  elsif ($bftr->left($arg, 1) eq '-'){
+    push @{$opts{'arguments'}}, $arg;
+  }
+  else{
+    push @{$opts{'files'}}, $arg;
+  }
+}
+
+if (exists($opts{'arguments'})){
+  foreach my $arg (@{$opts{'arguments'}}){
+    if ($arg eq '--help' || $arg eq '-h'){
+      pod2usage(-verbose => 2);
+    }
+  }
+}
+
+my $settings_path = shift @{$opts{'files'}};
+my $ufile         = shift @{$opts{'files'}};
+$settings_path = '' unless ($settings_path);
+$ufile         = '' unless ($ufile);
+
+while ($stag) {
+  $stag     = 0;
+  %settings = $bftr->get_settings($settings_path);
+  $settings_path = '';
+  $stag     = 1 unless ( exists( $settings{'dbpath'} ) );
+}
+my @files = ();     # Session files. Same as project files unless
+                    # a file is provided by the user
+my @allfiles = ();  # Project files
+my $override = 0;
+if ($ufile && -e $bftr->setpath($settings{'ppath'}, $ufile, $settings{'aa_ext'})){
+  push @files, $ufile;
+  $override = 1;
+}
+else{
+  @files = $bftr->get_files( $settings{'ppath'}, $settings{'aa_ext'} );
+}
+@allfiles = $bftr->get_files( $settings{'ppath'}, $settings{'aa_ext'} );
+
+foreach my $file (@files) {
+  my $base_name = $bftr->strip_file_name($file);
+  my $folder       = $settings{'basepath'}.$base_name;
+  unless ( -d $folder && !$override ) {
+    my $fpath = $settings{'tbnpath'}.$base_name.'.tbn';
+    if (!-e $fpath){
+      tblastn($settings{'ppath'}.$file, $settings{'dbpath'}, $fpath, $settings{'aa_ext'});
+    }
+    if (!-e $fpath){
+      die ("Error while performing tblastn.\n");
+    }
+    my %result       = ();
+    my $chosen       = 0;
+    my $blast        = getFileText($fpath);
+    $blast =~ /Length=(\d+)/;
+    my $l = $1 if ($1);              #Length of the starting sequence
+    $l = '?' unless ($l);
+    my %bresult      = loadBlast($blast);
+    mkdir $folder;
+    unless (exists($bresult{0}{'hits'}{0})){
+      print "No hits found. Passing gene\n";
+      pass($base_name, \%settings);
+    }
+    else{
+      my %combinations = %{ Storable::dclone( \%bresult ) };
+      my @possible     = ();
+      my $contig       = 0;
+      my $response     = '';
+      print_tbn($folder, $base_name, $l, \%bresult);
+
+      print "**************\n";
+      print "$base_name\n";
+      %result = load_gene( \%combinations, $contig );
+      while ( $response ne '1' && $response ne '8' && $bftr->getnkeys(\%result)) {
+        my $change_contig = 0;
+        print "**************\n";
+        print "$base_name\n";
+        display_result( \%result, $contig, $chosen );
+        display_options();
+        $response = $bftr->prompt('Please type option number');
+        if ( $response eq '2' ) {   #Previous combination
+          $chosen-- if ( $chosen > 0 );
+        }
+        if ( $response eq '3' ) {   #Next combination
+          my $k = scalar( keys %result ) - 1;
+          $chosen++ if ( $chosen < $k );
+        }
+        if ( $response eq '4' ) {   #Previous contig
+          if ( $contig > 0 ) {
+            $contig--;
+            $chosen        = 0;
+            $change_contig = 1;
+          }
+        }
+        if ( $response eq '5' ) {    #Next contig
+          if ( $contig < ( keys %combinations ) - 1 ) {
+            $contig++;
+            $chosen        = 0;
+            $change_contig = 1;
+          }
+        }
+        if ( $response eq '6' ) {    #Manual combination
+          my $manual = $bftr->prompt("Enter combination");
+          my @def = split( /\D+/, $manual );
+          my %p = ();
+          $bftr->hpush(\%{$p{'arrays'}}, \@def);
+          %result = sort_possibilities(\%p, \%combinations, $contig);
+          $chosen = 0;
+          $response = '1';
+        }
+        if ( $response eq '7' ) {     #Mark used hits
+          mark_used_hits($base_name, $l, \%settings, \@allfiles, \%bresult);
+        }
+        if ( $response eq '8' ) {     #Pass gene
+          pass($base_name, \%settings);
+        }
+        if ( $response eq '9' ) {
+          die("Bye!\n");
+        }
+        if ($change_contig) {
+          %result = load_gene( \%combinations, $contig );
+        }
+      }
+      savegene( \%{ $result{$chosen} }, $folder, $base_name ) if ($response eq '1');
+      my $cont = $bftr->prompt('Next sequence? [y/n]');
+      die ("Bye!\n") if ($cont eq 'n');
+    }
+  }
+}
+
+sub print_tbn{
+  # Prints a file with sorted blast hits
+  my $folder    = shift;   #Folder where the file is stored
+  my $base_name = shift;   #Name of the file without extension
+  my $l         = shift;   #Length of the query sequence
+  my $bresult   = shift;   #Hash with BLAST info
+  my $outfile = "$folder\/$base_name\.tbn";
+  open( OUT, ">$outfile" ) or die ("Could not open $outfile: $!");
+  for ( my $i = 0 ; $i < keys %$bresult ; $i++ ) {
+    print OUT "$base_name\n\nLenght\: $l\n\n";
+    print OUT ">$bresult->{$i}{'contig_name'}\n\n\n";
+    for ( my $j = 0 ; $j < keys %{ $bresult->{$i}{'hits'} } ; $j++ ) {
+      my $frame = "<---";
+      my $rep   = '';
+      if ( $bresult->{$i}{'hits'}{$j}{'strand'} eq '1' ) {
+        $frame = "--->";
+      }
+      if (exists($bresult->{$i}{'hits'}{$j}{'used'})){
+        $rep = "\*$bresult->{$i}{'hits'}{$j}{'used'}\*";
+      }
+      print OUT "$j $frame $rep\n$bresult->{$i}{'hits'}{$j}{'text'}\n\n";
+    }
+  }
+  close OUT;
+}
+
+sub mark_used_hits{
+
+  # Checks if a hit has been used in any other gene
+  # @_ = (name_of_gene,
+  #       length_of_protein sequence,
+  #       settings_hashref,
+  #       files_in_project_arrayref,
+  #       tblastn_result_hashref)
+  # Returns nothing. Overwrites '.tbn' file in 'name_of_gene' folder
+  
+  my $tbn      = shift;
+  my $l        = shift;
+  my $settings = shift;
+  my $files    = shift;
+  my $bresult  = shift;
+  my $dest_folder = $settings->{'basepath'};
+  my $fout = $settings->{'basepath'}.$tbn."\/$tbn\.tbn";
+  my $store = {};
+  foreach my $file ( @$files ){
+    my $temp = {};
+    my $xname = $bftr->strip_file_name($file);
+    my $xfile = $dest_folder.$xname."\/$xname\.xml";
+    if (-e $xfile){
+      my $t = getFileText($xfile);
+      $temp = get_xml($t);
+      if (exists($temp->{'gene'}{'exon'}{0}{'chromosome'})){
+        my $c = $temp->{'gene'}{'exon'}{0}{'chromosome'};
+        $temp->{'name'} = $xname;
+        $bftr->hpush(\%{$store->{$c}}, $temp);
+      }
+      elsif (exists($temp->{'gene'}{'exon'}{'chromosome'})){
+        my $temp2 = {};
+        my $c = $temp->{'gene'}{'exon'}{'chromosome'};
+        $temp2->{'gene'}{'exon'}{0} = $temp->{'gene'}{'exon'};
+        $temp2->{'name'} = $xname;
+        $bftr->hpush(\%{$store->{$c}}, $temp2);
+      }
+    }
+  }
+  foreach my $cnum ( keys %$bresult ){
+    my $c = $bresult->{$cnum}{'contig_name'};
+    foreach my $hit ( keys %{$bresult->{$cnum}{'hits'}} ){
+      foreach my $prev ( keys %{$store->{$c}} ){
+        my $gname = $store->{$c}{$prev}{'name'};
+        foreach my $exon ( keys %{$store->{$c}{$prev}{'gene'}{'exon'}} ){
+          my $h = $bresult->{$cnum}{'hits'}{$hit}{'template'};
+          my $p = $store->{$c}{$prev}{'gene'}{'exon'}{$exon}{'template'};
+          if (overlap($h, $p)){
+            $bresult->{$cnum}{'hits'}{$hit}{'used'} = $gname;
+            print "$gname\n";
+          }
+        }
+      }
+    }
+  }
+  print_tbn($settings->{'basepath'}.$tbn, "$tbn", $l, $bresult);
+}
+
+sub pass{
+  # 'Passes' a gene, so that GeneTuner does not take it into account
+  # It suffices to add an 'info.txt' file
+  my $base_name = shift;
+  my $settings  = shift;
+  my $path = $settings->{'basepath'}.$base_name."\/info\.txt";
+  my $ts = timestamp();
+  open (OUT, ">$path") or die ("Error while opening $path: $!\n");
+  print OUT "$ts\nPassed!";
+  close OUT;
+}
+
+sub get_xml {
+
+  # Takes an xml-formatted string and loads it into a hash
+  # @_ = (xml_text)
+  # Returns a ref to a hash following the structure of the xml text.
+  # Tags are turned into keys, whose value is what is inside the tag.
+  # If a key is repeated, a subhash is created for each instance. The
+  # key for each subhash is its correlative number.
+  # Limitations: if a tag contains text and other tags, the text is
+  # ignored. Modifiers inside the tag would cause failures.
+
+  my $xml  = shift;
+  my $hash = shift;
+  $hash = {} unless ($hash);
+  while ( $xml =~ /<(.+?)>(.+?)<\/\1>/gs ) {
+    my $tag     = $1;
+    my $content = $2;
+    $content =~ s/[\s\n]+$//;
+    $content =~ s/^[\s\n]+//;
+    if ( $content =~ /<(.+?)>(.+?)<\/\1>/s ) {
+      if ( exists( $hash->{$tag} ) && !exists( $hash->{$tag}{0} ) ) {
+        my $vzero = $hash->{$tag};
+        delete $hash->{$tag};
+        $hash->{$tag}{0} = $vzero;
+        $hash->{$tag}{1} = get_xml( $content, \%{ $hash->{$tag}{1} } );
+      }
+      elsif ( exists( $hash->{$tag}{0} ) ) {
+        my $n = $bftr->getnkeys( \%{ $hash->{$tag} } );
+        $hash->{$tag}{ $n } =
+          get_xml( $content, \%{ $hash->{$tag}{ $n } } );
+      }
+      else {
+        $hash->{$tag} = get_xml( $content, \%{ $hash->{$tag} } );
+      }
+    }
+    else {
+      if ( exists( $hash->{$tag} ) && ref($hash->{$tag}) ne 'HASH' ) {
+        my $vzero = $hash->{$tag};
+        delete $hash->{$tag};
+        $hash->{$tag}{0} = $vzero;
+        $hash->{$tag}{1} = $content;
+      }
+      elsif (  ref($hash->{$tag}) eq 'HASH') {
+        my $n = $bftr->getnkeys( \%{ $hash->{$tag} } );
+        $hash->{$tag}{ $n } = $content;
+      }
+      else{
+        $hash->{$tag} = $content;
+      }
+    }
+  }
+  return $hash;
+}
+
+sub tblastn{
+  # Performs a tblastn
+  my $i = shift;
+  my $d = shift;
+  my $o = shift;
+  my $ext = shift;
+  unless (-e $i){
+    $i = "$i\.$ext";
+  }
+  print "$o does not exist. Performing tblastn...\n";
+  unless (-e "$d\.nin"){
+    print "Formatting database...\n";
+    my $comm = "makeblastdb -dbtype nucl -in $d";
+    `$comm`;
+  }
+  print "Performing tblastn...\n";
+  my $command = "tblastn -query $i -db $d -out $o";
+  `$command`;
+}
+
+
+
+sub display_result {
+
+  # Displays a chosen combination
+
+  my $hash   = shift;
+  my $contig = shift;
+  my $chosen = shift;
+  print "Contig: $hash->{$chosen}{'gene'}{'chromosome'}\n";
+  print "Combination: $chosen\n";
+  print "Raw score: $hash->{$chosen}{'points'}\n";
+  print join( ', ', @{ $hash->{$chosen}{'def'} } )
+    if ( @{ $hash->{$chosen}{'def'} } );
+}
+
+sub display_options {
+  print "\n";
+  print "************************\n";
+  print "************************\n";
+  print "1.- Accept combination  \n";
+  print "2.- Previous combination\n";
+  print "3.- Next combination    \n";
+  print "4.- Previous contig     \n";
+  print "5.- Next contig         \n";
+  print "6.- Enter manually      \n";
+  print "7.- Mark used hits      \n";
+  print "8.- Pass gene           \n";
+  print "9.- Exit                \n";
+  print "************************\n";
+  print "************************\n";
+}
+
+sub load_gene {
+
+  # Constructs all of the possible combinations of tblastn hits
+  # @_ = (tblastn_result_hashref, contig_number)
+  # Returns a hash containing all of the possible combinations of hits
+  # sorted by alignment raw score
+  # Hits are organized as in tblastn_result, see loadBlast
+  # function. Each hit is given an array, in the 'compatible'
+  # key, which contains the numbers of every compatible hit in
+  # the contig.
+  # Hits are then distributed four groups: sprout (start of a
+  # possible combination), cap (end of a possible
+  # combination), none (possible intermediate exon), and both
+  # (possible single-exon gene). Every sprout/cap combination
+  # is then filled with the decide function and given a raw
+  # score. Finally, hits are sorted based on that score.
+  
+  my $hash          = shift;
+  my $contig_number = shift;
+  my %result        = ();
+  my $more_steps    = 0;
+  my $hits  = Storable::dclone($hash);
+  foreach my $q ( keys %{ $hits->{$contig_number}{'hits'} } ) {
+    $hits->{$contig_number}{'hits'}{$q}{'n'} = $q;
+    push @{ $hits->{$contig_number}{'hits'}{$q}{'description'} }, $q;
+  }
+  my $last = $bftr->getnkeys( \%{ $hits->{$contig_number}{'hits'} } );
+  for ( my $i = 0 ; $i < $last - 1 ; $i++ ) {
+    print '.';
+    for ( my $j = $i + 1 ; $j < $last ; $j++ ) {
+      my %temp = fmix(
+        \%{ $hits->{$contig_number}{'hits'}{$i} },
+        \%{ $hits->{$contig_number}{'hits'}{$j} }
+      );
+    }
+  }
+  print "\n";
+  my %sprout     = ();
+  my %cap        = ();
+  my %both       = ();
+  my %none       = ();
+  my %translator = ();    # translates values from 'compatible'
+
+  foreach my $hit ( keys %{ $hits->{$contig_number}{'hits'} } ) {
+    my $is_sprout = 1;
+    my $is_cap    = 1;
+    foreach my $comp (
+      @{ $hits->{$contig_number}{'hits'}{$hit}{'compatible'} } )
+    {
+      my $str = $hits->{$contig_number}{'hits'}{$hit}{'strand'};
+      $is_sprout = 0 if ( $comp * $str < $hit * $str );
+      $is_cap    = 0 if ( $comp * $str > $hit * $str );
+    }
+    my %temp =
+      %{ Storable::dclone( \%{ $hits->{$contig_number}{'hits'}{$hit} } )
+      };
+    if ( $is_sprout && $is_cap ) {
+      my $n = $bftr->hpush( \%both, \%temp )-1;
+      $translator{$hit} = {
+        'type'    => 'b',   #both
+        'pointer' => \%{ $both{$n} }
+      };
+    }
+    elsif ($is_sprout) {
+      my $n = $bftr->hpush( \%sprout, \%temp )-1;
+      $translator{$hit} = {
+        'type'    => 's',   #sprout
+        'pointer' => \%{ $sprout{$n} }
+      };
+    }
+    elsif ($is_cap) {
+      my $n = $bftr->hpush( \%cap, \%temp )-1;
+      $translator{$hit} = {
+        'type'    => 'c',   #cap
+        'pointer' => \%{ $cap{$n} }
+      };
+    }
+    else {
+      my $n = $bftr->hpush( \%none, \%temp )-1;
+      $translator{$hit} = {
+        'type'    => 'n',   #none
+        'pointer' => \%{ $none{$n} }
+      };
+    }
+  }
+  my %combinations = ();  # Possible combinations
+  my %chosen = ();
+  foreach my $s ( keys %sprout ) {
+    foreach my $spr ( @{ $sprout{$s}{'compatible'} } ) {
+      if ( $translator{$spr}{'type'} eq 'c' ) {    #Compatible cap
+        my @c = intersect( \@{ $sprout{$s}{'compatible'} },   # hits compatible
+          \@{ $translator{$spr}{'pointer'}{'compatible'} } ); # with both
+        my %temp = ();
+        %temp =
+          %{ Storable::dclone( \%{ $hits->{$contig_number}{'hits'} } )
+          };
+        my @s = decide( \%temp, \@c, $sprout{$s}{'n'}, $spr );
+        my @results = ();
+        if ( $sprout{$s}{'strand'} == 1 ) {
+          push @results, sort { $a <=> $b } @s;
+        }
+        else {
+          push @results, sort { $b <=> $a } @s;
+        }
+        $bftr->hpush( \%{ $combinations{'arrays'} }, \@results );
+      }
+    }
+  }
+
+  foreach my $b ( keys %both ) {
+    my @results = ();
+    push @results, $b;
+    $bftr->hpush( \%{ $combinations{'arrays'} }, \@results );
+  }
+  %result = sort_possibilities(\%combinations, $hits, $contig_number);
+  return %result;
+}
+
+sub sort_possibilities{
+
+  # Calculates a raw score for each hit combination and sorts hits accordingly.
+  # @_ = (combinations_hash_ref,       -Hashref containing possible hit combinations
+  #       hits_hash_ref,               -Hashref containing hit info
+  #       contig_number)               -Number of the contig to process
+  # Returns a hash containing the sorted combinations
+
+  my $combinations  = shift;
+  my $hits          = shift;
+  my $contig_number = shift;
+  my %result        = ();
+  foreach my $key ( keys %{ $combinations->{'arrays'} } ) {
+    my $result = $combinations->{'arrays'}{$key};
+    my $hits = \%{ $hits->{$contig_number}{'hits'} };
+    my %gene          = ();
+    my $best_query    = '';
+    my $best_template = '';
+    #make sure that @$result contains only correct exons
+    #necessary for user queries
+    foreach my $r (@$result){
+      unless (exists($hits->{$r})){
+        splice(@$result, $r, 1);
+      }
+    }
+    #construct every possible combination
+    for ( my $i = 0 ; $i < @$result - 1 ; $i++ ) {
+      my $r      = $result->[$i];
+      my $s      = $result->[ $i + 1 ];
+      my $strand = $hits->{$r}{'strand'};
+      #if two hits in a combination overlap, find the best splicing site
+      if ( overlap( \%{ $hits->{$r}{'query'} }, \%{ $hits->{$s}{'query'} } ) ) {
+        my $q1f = $hits->{$r}{'query'}{'from'};
+        my $q2f = $hits->{$s}{'query'}{'from'};
+        my $q1t = $hits->{$r}{'query'}{'to'};
+        my $q2t = $hits->{$s}{'query'}{'to'};
+        my $q1  = $hits->{$r}{'query'}{'seq'};
+        my $q2  = $hits->{$s}{'query'}{'seq'};
+        my $t1  = $hits->{$r}{'template'}{'seq'};
+        my $t2  = $hits->{$s}{'template'}{'seq'};
+        $q2f = ( $q2f - $q1f );
+        $q1t = ( $q1t - $q1f );
+        $q2t = ( $q2t - $q1f );
+        $q1f = 0;
+        my $efrom      = 0;
+        my $eto        = 0;
+        my $ol         = $q2f;
+        my $max_points = 0;
+        my $max_key    = 0;
+
+        for ( my $slide = 0 ; $slide < $q1t - $q2f + 2 ; $slide++ ) {
+          my $l_gapped_slide  = gap( $q1,   $slide + $ol );
+          my $fqe             = $bftr->left( $q1,  $l_gapped_slide );
+          my $fte             = $bftr->left( $t1,  $l_gapped_slide );
+          my $dl_gapped_slide = gap( $q2,   $slide );
+          my $sqe             = $bftr->dleft( $q2, $dl_gapped_slide );
+          my $ste             = $bftr->dleft( $t2, $dl_gapped_slide );
+          my $points = my_blast( "$fqe$sqe", "$fte$ste", \%matrix );
+          if ( $slide == 0 || $points > $max_points ) {
+            $max_points = $points;
+            $efrom      = $slide + $ol;
+            $eto        = $slide;
+          }
+        }
+
+        my $l_gapped_slide  = gap( $q1, $efrom );
+        my $dl_gapped_slide = gap( $q1, $eto );
+
+        # Update first exon
+        $hits->{$r}{'query'}{'to'}    = $hits->{$r}{'query'}{'from'} + $efrom - 1;
+        $hits->{$r}{'template'}{'to'} =
+          $hits->{$r}{'template'}{'from'} + 3 * $strand * ungap( $t1, $efrom ) - $strand;
+        $hits->{$r}{'query'}{'seq'}    = $bftr->left( $q1, $l_gapped_slide );
+        $hits->{$r}{'template'}{'seq'} = $bftr->left( $t1, $l_gapped_slide );
+
+        # Update second exon
+        $hits->{$s}{'query'}{'from'} = $hits->{$s}{'query'}{'from'} + $eto;
+        $hits->{$s}{'template'}{'from'} += $strand * ( 3 * ungap( $t2, $eto ) );
+        $hits->{$s}{'query'}{'seq'}    = $bftr->dleft( $q2, $dl_gapped_slide );
+        $hits->{$s}{'template'}{'seq'} = $bftr->dleft( $t2, $dl_gapped_slide );
+      }
+      $best_query    .= $hits->{$r}{'query'}{'seq'};
+      $best_template .= $hits->{$r}{'template'}{'seq'};
+      $bftr->hpush( \%gene, \%{ $hits->{$r} } );
+    }
+    $best_query    .= $hits->{ $result->[ @$result - 1 ] }{'query'}{'seq'};
+    $best_template .= $hits->{ $result->[ @$result - 1 ] }{'template'}{'seq'};
+    my $total_punct = my_blast( $best_query, $best_template, \%matrix );
+    $bftr->hpush( \%gene, \%{ $hits->{ $result->[ @$result - 1 ] } } );
+    $combinations->{'reconst'}{$key}{'gene'}   = \%gene;
+    $combinations->{'reconst'}{$key}{'points'} = $total_punct;
+  }
+
+  # Sort possibilities
+
+  foreach my $gene (
+    sort {
+      $combinations->{'reconst'}{$b}{'points'} <=> $combinations->{'reconst'}{$a}{'points'}
+    } keys %{ $combinations->{'reconst'} }
+    )
+  {
+    my %temp = ();
+    $temp{'def'}    = $combinations->{'arrays'}{$gene};
+    $temp{'gene'}   = $combinations->{'reconst'}{$gene}{'gene'};
+    $temp{'gene'}{'chromosome'}  = $hits->{$contig_number}{'contig_name'};
+    $temp{'points'} = $combinations->{'reconst'}{$gene}{'points'};
+    $bftr->hpush( \%result, \%temp );
+  }
+  return %result;
+}
+
+sub savegene {
+
+  # Saves the results as an xml file, plus warnings in 'warnings.txt'
+
+  my $hash   = shift;
+  my $folder = shift;
+  my $name   = shift;
+  my $file   = "$folder\/$name.xml";
+  my $wfile  = "$folder\/warnings.txt";
+  $file = "result.xml" unless ($folder);
+  my $xml = '<?xml version="1.0" encoding="ISO-8859-1" ?>' . "\n";
+  my $ts  = timestamp();
+
+  #my $info = "$hash->{'fpath'}" . "info.txt";
+  $xml .= "<!-- Updated $ts -->\n";
+  my $n    = keys %{ $hash->{'gene'} };
+  my $cpos = 0;
+  my $exon = '';
+  my $save = {};
+  if ($hash->{'gene'}{0}{'query'}{'from'} > 1){
+    open( OUT, ">>$wfile" );
+    print OUT "Query does not start at 1\n";
+    close OUT;
+    $save->{'gene'}{'exon'}{0}{'warnings'} = "Query does not start at 1";
+  }
+  for ( my $i = 0 ; $i < $n - 1 ; $i++ ) {
+    $save->{'gene'}{'exon'}{$i}{'query'}{'from'} = $hash->{'gene'}{$i}{'query'}{'from'};
+    $save->{'gene'}{'exon'}{$i}{'query'}{'to'}   = $hash->{'gene'}{$i}{'query'}{'to'};
+    $save->{'gene'}{'exon'}{$i}{'template'}{'from'} = $hash->{'gene'}{$i}{'template'}{'from'};
+    $save->{'gene'}{'exon'}{$i}{'template'}{'to'}   = $hash->{'gene'}{$i}{'template'}{'to'};
+    $save->{'gene'}{'exon'}{$i}{'chromosome'} = $hash->{'gene'}{'chromosome'};
+    if ( $i > 0
+      && $hash->{'gene'}{$i}{'query'}{'from'} !=
+      $hash->{'gene'}{ $i - 1 }{'query'}{'to'} + 1 )
+    {
+      open( OUT, ">>$wfile" );
+      print OUT "Lacking residues after exon $i\n";
+      close OUT;
+      $save->{'gene'}{'exon'}{$i}{'warnings'} = "Lacking residues";
+    }
+  }
+  $xml = hash_to_xml($save);
+  open( OUT, ">$file" ) or die ("Could not save $file: $!\n");
+  print OUT $xml;
+  print OUT "\n\n\n";
+  close OUT;
+}
+
+sub hash_to_xml {
+
+  # Takes a hash and loads it into an xml-formatted string
+  # @_ = (hash_ref, [tab], [previous_key])
+  # hash_ref is a reference to a hash
+  # tab is the indentation level
+  # previous_key is the parent key to the current xml text
+  # Returns an xml-formatted string with the information contained
+  # in hash_ref.
+  # This function is the reverse of get_xml(). The parameters
+  # tab and previous_key are not used when calling the function.
+  # The function itself uses them in recursive calls to itself.
+
+  my $hash_ref = shift;
+  my $tab      = shift;
+  my $prev_key = shift;
+  $tab = 1 unless ($tab);
+  my $result = '';
+  my @keys   = keys %$hash_ref;
+  foreach my $key ( sort { lc($a) cmp lc($b) } @keys ) {
+    if (ref($hash_ref->{$key}) eq 'HASH') {
+      my $text = $hash_ref->{$key};
+      if ($key =~ /^\d+$/){
+        $result .=
+          loadTag("$prev_key", hash_to_xml( \%{ $hash_ref->{$key} }, $tab, $prev_key ));
+      }
+      else{
+        my @keys   = keys %{$hash_ref->{$key}};
+        my $k = $keys[0];
+        if (ref($hash_ref->{$key}{$k}) eq 'HASH' && $k =~ /^\d+$/){
+          $result .= hash_to_xml( \%{ $hash_ref->{$key} }, $tab, $key )
+        }
+        else{
+          $result .=
+            loadTag( "$key", hash_to_xml( \%{ $hash_ref->{$key} }, $tab + 1, $key ));
+        }
+      }
+    }
+    else {
+      my $text = $hash_ref->{$key};
+      $text =~ s/\&/\&amp;/g;
+      $text =~ s/\"/\&quot;/g;
+      $text =~ s/\'/\&apos;/g;
+      $text =~ s/>/\&gt;/g;
+      $text =~ s/</\&lt;/g;
+      $result .= loadTag( "$key", $text );
+    }
+  }
+  return $result;
+}
+
+sub loadTag {
+
+  # Loads information into a <tag>info</tag> structure
+  # @_ = (tag_name, text)
+  # Returns a scalar that contains the resulting structure
+  # with newlines and tabs
+  # The result can be used as <text> in another call to
+  # create a nested structure
+
+  my ( $tid, $ttext ) = @_;
+  $ttext = '1' unless ($ttext);
+  chomp $ttext;
+  $ttext =~ s/(\n)/\n\t/gs;
+  my $result = "<$tid>\n\t$ttext\n<\/$tid>\n";
+  return $result;
+}
+
+sub timestamp {
+
+# Adapted from Kirk Brown: "Using localtime to find the time in your Perl scripts"
+# http://perl.about.com/od/perltutorials/a/perllocaltime.htm
+
+  my @months   = qw(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec);
+  my @weekDays = qw(Sun Mon Tue Wed Thu Fri Sat Sun);
+  my (
+    $second,     $minute,    $hour,
+    $dayOfMonth, $month,     $yearOffset,
+    $dayOfWeek,  $dayOfYear, $daylightSavings
+    )
+    = localtime();
+  my $year    = 1900 + $yearOffset;
+  my $theTime =
+"$hour:$minute:$second, $weekDays[$dayOfWeek] $months[$month] $dayOfMonth, $year";
+  return $theTime;
+}
+
+sub my_blast {
+  #Performs a blast of two aligned sequences. Returns the raw score for the
+  #alignment.
+  my $fseq   = shift;
+  my $sseq   = shift;
+  my $matrix = shift;
+  my $result = 0;
+  for ( my $i = 0 ; $i < length($fseq) ; $i++ ) {
+    my $fl = uc( substr( $fseq, $i, 1 ) );
+    my $sl = uc( substr( $sseq, $i, 1 ) );
+    if ( exists( $matrix->{"$fl$sl"} ) ) {
+      $result += $matrix->{"$fl$sl"};
+    }
+    else {
+      $result -= 4;
+    }
+  }
+  return $result;
+}
+
+sub gap {
+
+  # Converts a relative position in an ungapped sequence into a relative position in the
+  # corresponding gapped sequence (i. e. the same position if we count the gaps).
+  # @_ = (seq, pos)
+  # <seq> -> gapped sequence, string.
+  # <pos> -> query position in <seq>, not counting gaps, integer.
+  # Returns an integer corresponding to <pos> if gaps are included in <seq>.
+  
+  my $seq  = shift;
+  my $upos = shift;
+  return $upos if ( $upos <= 0 );
+  $upos = length($seq) - 1 if ( $upos > length($seq) - 1 );
+  my @a = split( //, $seq );
+  my $result = 0;
+  for ( my $i = 0 ; $i < $upos ; $i++ ) {
+
+    #my $t = $a[$i] or die("$seq\t$upos\n");
+    if ( $a[$i] eq '-' ) {
+      $result++;
+    }
+    $result++;
+  }
+  return $result;
+}
+
+sub ungap {
+
+  # Converts a relative position in a gapped sequence into a relative position in the
+  # corresponding ungapped sequence (i. e. the same position if we do not count the gaps).
+  # @_ = (seq, pos)
+  # <seq> -> gapped sequence, string.
+  # <pos> -> query position in <seq>, counting gaps, integer.
+  # Returns an integer corresponding to <pos> if gaps are not included in <seq>.
+
+  my $seq  = shift;
+  my $upos = shift;
+  return $upos if ( $upos <= 0 || !$seq );
+  my @a = split( //, $seq );
+  my $result = 0;
+  for ( my $i = 0 ; $i < $upos ; $i++ ) {
+    if ( $a[$i] ne '-' ) {
+      $result++;
+    }
+  }
+  return $result;
+}
+
+sub overlap {
+
+  # Checks whether two segments overlap
+  # @_ = (hash_ref1, hash_ref2)
+  # @_ = (number, hash_ref2)
+  # @_ = (hash_ref1, number)
+  # Returns 1 if there is overlapping, and 0 otherwise
+  # If a hash is passed, it must have two keys called 'from'
+  # and 'to' containing numerical values. These numbers define
+  # a segment. The function succeeds if:
+  #   a) Two segments from two passed hash_ref overlap (even
+  # if at one point)
+  #   b) A passed number is inside a passed segment (including
+  # extremes)
+  #   c) Two passed numbers are the same. This use would be
+  # trivial and inelegant
+
+  my $hash1 = shift;
+  my $hash2 = shift;
+  if ( !exists( $hash1->{'from'} ) ) {
+    my %temp = ();
+    $temp{'from'} = $hash1;
+    $temp{'to'}   = $hash1;
+    $hash1        = \%temp;
+  }
+  if ( !exists( $hash2->{'from'} ) ) {
+    my %temp = ();
+    $temp{'from'} = $hash2;
+    $temp{'to'}   = $hash2;
+    $hash2        = \%temp;
+  }
+  if ( exists( $hash1->{'from'} )
+    && exists( $hash2->{'from'} )
+    && exists( $hash1->{'to'} )
+    && exists( $hash2->{'to'} ) )
+  {
+    my $f1     = $hash1->{'from'};
+    my $f2     = $hash2->{'from'};
+    my $t1     = $hash1->{'to'};
+    my $t2     = $hash2->{'to'};
+    my $result = 0;
+    $result = 1 if ( ( $t2 - $t1 ) * ( $t2 - $f1 ) <= 0 );
+    $result = 1 if ( ( $f2 - $t1 ) * ( $f2 - $f1 ) <= 0 );
+    $result = 1 if ( ( $t1 - $t2 ) * ( $t1 - $f2 ) <= 0 );
+    $result = 1 if ( ( $f1 - $t2 ) * ( $f1 - $f2 ) <= 0 );
+    return $result;
+  }
+  else {
+    return 0;
+  }
+}
+
+sub is_n_in_A {
+
+  # Checks whether a number belongs to a sorted array of numbers
+  # @_ = (number, array_ref)
+  # Returns 1 if <number> belongs to <array>, 0 otherwise
+
+  my $n      = shift;
+  my $a      = shift;
+  my $result = 0;
+  for ( my $i = 0 ; $i < @$a && $a->[$i] <= $n ; $i++ ) {
+    $result = 1 if ( $a->[$i] == $n );
+  }
+  return $result;
+}
+
+sub decide {
+
+  # Predicts the filling between a sprout and a cap
+  # @_ = (hash_ref, array_ref, sprout, cap)
+  # Returns an array containing the predicted reconstruction of
+  # hash_ref between sprout and cap. Only one fill is
+  # returned, even if more are possible. This is usually enough,
+  # but can be corrected manually later by the user.
+
+  my $hash   = shift;
+  my $arr    = shift;
+  my $sprout = shift;
+  my $cap    = shift;
+  my @result = ();
+  # The {'r'} subhash is greater in the hits which are simultaneously
+  # compatible with more hits
+  foreach my $key (@$arr) {
+    if ( exists( $hash->{$key}{'r'} ) ) {
+      $hash->{$key}{'r'}++;
+    }
+    else {
+      $hash->{$key}{'r'} = 0;
+    }
+    foreach my $c ( @{ $hash->{$key}{'compatible'} } ) {
+      if ( exists( $hash->{$c}{'r'} ) ) {
+        $hash->{$c}{'r'}++;
+      }
+      else {
+        $hash->{$c}{'r'} = 0;
+      }
+    }
+  }
+  foreach my $key ( keys %$hash ) {
+    if ( is_n_in_A( $key, $arr ) ) {
+      $hash->{$key}{'r'}++;
+    }
+    else {
+      $hash->{$key}{'r'} = 0;
+    }
+  }
+  # A hit is entered preferentially if it contains a greater 'r' subhash.
+  # If tied, the hit with a higher 'score' has preference.
+  my @s = sort {
+         $hash->{$b}{'r'} <=> $hash->{$a}{'r'}
+      || $hash->{$b}{'score'} <=> $hash->{$a}{'score'}
+  } keys %$hash;
+  my %t    = ();
+  my $temp = {};
+  if ( $hash->{ $s[0] }{'r'} ) {
+    push @result, $s[0];
+    $bftr->hpush( \%t, \%{ $hash->{ $s[0] } } );
+    $temp = \%{ $t{0} };
+    push @result, $sprout;
+    my %q = nmix( $temp, \%{ $hash->{$sprout} }, \@result );
+    $temp = \%q;
+  }
+  else {
+    push @result, $sprout;
+    $bftr->hpush( \%t, \%{ $hash->{$sprout} } );
+    $temp = \%{ $t{0} };
+  }
+
+  push @result, $cap;
+  my %q = nmix( $temp, \%{ $hash->{$cap} }, \@result );
+  $temp = \%q;
+  for ( my $i = 1 ; $i < @s ; $i++ ) {
+    if ( $hash->{ $s[$i] }{'r'}
+      && is_n_in_A( $s[$i], \@{ $temp->{'compatible'} } ) )
+    {
+      push @result, $s[$i];
+      my %q = nmix( $temp, \%{ $hash->{ $s[$i] } }, \@result );
+      $temp = \%q;
+    }
+  }
+  return @result;
+}
+
+sub fmix {
+
+  # Checks whether two blast hits are compatible
+  # @_ = (hit1, hit2)
+  # Both hits are passed as hash references to a loadBlast 'hit' structure
+  # Returns a hash containing a description of the two hit combination.
+  # If both hits are compatible (same frame and orientation,
+  # no significant overlap, and correct order), each hit is added to the
+  # 'compatible' array of its counterpart
+
+  my $hit1   = shift;
+  my $hit2   = shift;
+  my %result = ();
+  my $str1   = $hit1->{'template'}{'from'} - $hit1->{'template'}{'to'};
+  my $str2   = $hit2->{'template'}{'from'} - $hit2->{'template'}{'to'};
+  my $qstr   = $hit1->{'query'}{'from'} - $hit2->{'query'}{'from'};
+  unless ( $str1 * $str2 <= 0
+    || coverlap( $hit1,                  $hit2 )
+    || coverlap( \%{ $hit1->{'query'} }, \%{ $hit2->{'query'} } )
+    || $qstr * $str1 < 0 )
+  {
+    push @{ $hit1->{'compatible'} }, $hit2->{'n'};
+    push @{ $hit2->{'compatible'} }, $hit1->{'n'};
+    $result{'strand'} = $hit1->{'strand'};
+    if ( $hit1->{'strand'} == 1 ) {
+      push @{ $result{'description'} }, @{ $hit1->{'description'} },
+        @{ $hit2->{'description'} };
+    }
+    else {
+      push @{ $result{'description'} }, @{ $hit2->{'description'} },
+        @{ $hit1->{'description'} };
+    }
+    push @{ $result{'compatible'} },
+      intersect( $hit1->{'compatible'}, $hit2->{'compatible'} );
+  }
+  return %result;
+}
+
+sub nmix {
+
+  # Add a new hit to an existing hit combination
+
+  my $hit1   = shift;
+  my $hit2   = shift;
+  my $desc   = shift;
+  my %result = ();
+  $result{'strand'} = $hit1->{'strand'};
+  push @{ $result{'description'} }, @$desc;
+  push @{ $result{'compatible'} },
+    intersect( $hit1->{'compatible'}, $hit2->{'compatible'} );
+  return %result;
+}
+
+sub intersect {
+
+  # Finds the intersection of several arrays
+  # @_ = (array_ref, [array_ref], ...)
+  # Returns an array containing the elements that are common to all
+  # of the passed arrays
+
+  my @AoA    = @_;
+  my @result = ();
+
+  # Get shortest array
+  my $min  = @{ $AoA[0] };
+  my @temp = @{ $AoA[0] };
+  foreach my $array (@AoA) {
+    if ( @$array < $min ) {
+      $min  = @$array;
+      @temp = @$array;
+    }
+  }
+
+  # Check each minimal element in each group
+  my @todel = ();
+  foreach my $array (@AoA) {
+    for ( my $i = 0 ; $i < @temp ; $i++ ) {
+      my $is_common = 0;
+      foreach my $e (@$array) {
+        if ( $e eq $temp[$i] ) {
+          $is_common = 1;
+        }
+      }
+      $todel[$i] = 1 unless ($is_common);
+    }
+  }
+
+  # Delete non-common elements
+  for ( my $i = 0 ; $i < @temp ; $i++ ) {
+    push @result, $temp[$i] unless ( $todel[$i] );
+  }
+  return @result;
+}
+
+sub coverlap {
+
+  # Checks if two segments overlap significantly
+  # @_ = (hash_ref, hash_ref)
+  # Returns 1 if there is an overlap, 0 otherwise
+  # The segments are defined by two mandatory keys named 'from' and 'to'.
+  # An overlap is considered 'significant' if any segment center is
+  # inside the other segment. For example:
+  #
+  # <-----------|----------->               |
+  #             |    |                      |  Returns 1
+  #        <---------|--------->            |
+  #
+  #
+  #
+  # <-------|------->  |                    |
+  #         |          |                    |  Returns 1
+  #     <--------------|-------------->     |
+
+  my $hash1 = shift;
+  my $hash2 = shift;
+  my $debug = shift;
+  if ( exists( $hash1->{'from'} )
+    && exists( $hash2->{'from'} )
+    && exists( $hash1->{'to'} )
+    && exists( $hash2->{'to'} ) )
+  {
+    my $f1     = $hash1->{'from'};
+    my $f2     = $hash2->{'from'};
+    my $t1     = $hash1->{'to'};
+    my $t2     = $hash2->{'to'};
+    my $c1     = ( $f1 + $t1 ) / 2;
+    my $c2     = ( $f2 + $t2 ) / 2;
+    my $result = 0;
+    $result = 1
+      if ( ( $f2 - $c1 ) * ( $t2 - $c1 ) <= 0
+      || ( $f1 - $c2 ) * ( $t1 - $c2 ) <= 0 );
+    return $result;
+  }
+  else {
+    return 0;
+  }
+}
+
+sub getFileText {
+  #Returns the whole contents of a file in one string
+  my $infile = shift;
+  my $result = '';
+  if ( -e $infile ) {
+    my $backup = $/;
+    open( IN, $infile ) or die ("Could not open $infile: $!\n");
+    $/      = undef;
+    $result = <IN>;
+    close IN;
+    $/ = $backup;
+  }
+  return $result;
+}
+
+sub loadBlast {
+
+# Warning: This version of loadBlast sepparates exons inside a hit
+# @_ = (blast_text)
+# returns a hash containing info about each blast hit sorted from lower to higher
+# by the 'from' field:
+#
+#	contig_number =>
+#		contig_name  => (contig_name)
+#		hits =>
+#			hit_number =>--------------------|
+#				expect => (expect)             |
+#				from   => (template_from)      |
+#				ids    => (ids, 0-1)           |
+#				query  =>                      |
+#					from   => (query_from)       |
+#					seq    => (query_seq)        |-> Returned by get_hit_data()
+#					to     => (query_to)         |
+#				score  => 49                   |
+#				template =>                    |
+#					from   => (template_from)    |
+#					seq    => (template_seq)     |
+#					to     => (template_to)      |
+#         strand => (strand)           |
+#				to => (template_to)------------|
+#
+# Example:
+#
+# >chr10_random
+#           Length = 39000292
+#
+#  Score = 49.3 bits (116), Expect = 6e-04
+#  Identities = 30/77 (38%), Positives = 44/77 (57%), Gaps = 6/77 (7%)
+#  Frame = -2
+#
+# Query: 400      VPGYVSFRHVEEGSWYIQSLCNHLKKLVPRHEDILSILTAVNDDVSRRVDKQG------T 453
+#                 V GY S+R    GSW++Q+LC+ L++   +  +I+ ILT VND V+R  + Q
+# Sbjct: 19893264 VEGYYSWRSPGRGSWFVQALCSILEE-HGKDLEIMQILTRVNDRVARHFESQSDDPRFHE 19893088
+#
+# Query: 454      KKQMPQPAFTLRKKLVF 470
+#                 KKQ+P     L K+L F
+# Sbjct: 19893087 KKQIPCVVSMLTKELYF 19893037
+#
+#
+#
+#  Score = 39.7 bits (91), Expect = 0.49
+#  Identities = 24/77 (31%), Positives = 38/77 (49%), Gaps = 11/77 (14%)
+#  Frame = +2
+#
+# Query: 357      ACQGEEIQPSVSIEADALNPEQAPTSLQDSIPAEADFLLGLATVPGYVS---------FR 407
+#                 AC+G E+   +  ++  +N   A    +  IP EADFL   +TVPG  S         FR
+# Sbjct: 22007009 ACRGTELDDGIQADSGPINDTDANPRYK--IPVEADFLFAYSTVPGITSIVCQAYFSPFR 22007182
+#
+# Query: 408      H--VEEGSWYIQSLCNH 422
+#                 H   + G+ ++ S C++
+# Sbjct: 22007183 HQNTDLGTVFVSSCCSN 22007233
+#
+# The result would be:
+#	0 => (contig_number)
+#		contig_name => chr10_random
+#		hits =>
+#			0 => (hit_number)
+#				expect => 6e-04
+#				from => 19893264
+#				ids => 0.38961038961039
+#				query =>
+#					from => 400
+#					seq => VPGYVSFRHVEEGSWYIQSLCNHLKKLVPRHEDILSILTAVNDDVSRRVDKQG------TKKQMPQPAFTLRKKLVF
+#					to => 470
+#				score => 49
+#				template =>
+#					from => 19893264
+#					seq => VEGYYSWRSPGRGSWFVQALCSILEE-HGKDLEIMQILTRVNDRVARHFESQSDDPRFHEKKQIPCVVSMLTKELYF
+#					to => 19893037
+#				to => 19893037
+#			1 =>
+#				expect => 0
+#				from => 22007009
+#				ids => 0.311688311688312
+#				query =>
+#					from => 357
+#					seq => ACQGEEIQPSVSIEADALNPEQAPTSLQDSIPAEADFLLGLATVPGYVS---------FRH--VEEGSWYIQSLCNH
+#					to => 422
+#				score => 39
+#				template =>
+#					from => 22007009
+#					seq => ACRGTELDDGIQADSGPINDTDANPRYK--IPVEADFLFAYSTVPGITSIVCQAYFSPFRHQNTDLGTVFVSSCCSN
+#					to => 22007233
+#				to => 22007233
+#
+
+  my $btext   = shift;
+  my $header  = '';
+  my $foot    = '';
+  my %result  = ();
+  my @contigs = $bftr->isplit( '>', $btext );
+  $header = shift @contigs unless ( substr( $contigs[0], 0, 1 ) eq '>' );
+  my $ncontigs = @contigs;
+  for ( my $i = 0 ; $i < $ncontigs ; $i++ ) {
+    my $contig_text = $contigs[$i];
+    $contig_text =~ />(.+)\n/;
+    my $cname         = $1;
+    my %temp_hit_data = ();
+    my %hit_data      = ();
+    my @hits          = $bftr->isplit( 'Score', $contig_text );
+    foreach my $hit (@hits) {
+      if ( lc( substr( $hit, 0, length('Score') ) ) eq 'score' ) {
+        my %temp_hit = get_hit_data($hit);
+        my %temp     = %{ Storable::dclone( \%temp_hit ) };
+        my $qfrom    = $temp_hit{'query'}{'from'};
+        my $tfrom    = $temp_hit{'template'}{'from'};
+        my $qbase    = $qfrom;
+        my $tbase    = $tfrom;
+        my $seq      = $temp_hit{'query'}{'seq'};
+        my $spos1    = 0;
+        my $spos2    = length($seq);
+
+        while ( $seq =~ /(\-{6,})/g ) {
+          my $p = pos($seq) - length($1);
+          $spos2 = $p;
+          my $qto      = $qbase + ungap( $temp_hit{'query'}{'seq'}, $p );
+          my $template = $temp_hit{'template'}{'seq'};
+
+          #$template = $bftr->dleft($template, $tfrom);
+          my $tto = $tbase + $temp_hit{'strand'} * 3 * ungap( $template, $p );
+          $temp{'query'}{'from'}    = $qfrom;
+          $temp{'query'}{'to'}      = $qto - 1;
+          $temp{'from'}             = $tfrom;
+          $temp{'to'}               = $tto;
+          $temp{'template'}{'from'} = $tfrom;
+          $temp{'template'}{'to'}   = $tto - $temp_hit{'strand'};
+          $temp{'query'}{'seq'}     = substr( $seq, $spos1, $spos2 - $spos1 );
+          $temp{'template'}{'seq'}  =
+            substr( $temp_hit{'template'}{'seq'}, $spos1, $spos2 - $spos1 );
+          $spos1 = pos($seq);
+          $bftr->hpush( \%temp_hit_data, Storable::dclone( \%temp ) )
+            ;    # if ( $bftr->getnkeys( \%temp_hit ) );
+          $qfrom = $qto;
+          $tfrom = $tto + $temp_hit{'strand'} * 3 * length($1);
+        }
+        my $qto = $temp_hit{'query'}{'to'};
+        my $tto = $temp_hit{'template'}{'to'};
+        $spos2                    = length($seq);
+        $temp{'query'}{'from'}    = $qfrom;
+        $temp{'query'}{'to'}      = $qto;
+        $temp{'from'}             = $tfrom;
+        $temp{'to'}               = $tto;
+        $temp{'template'}{'from'} = $tfrom;
+        $temp{'template'}{'to'}   = $tto;
+        $temp{'query'}{'seq'} = substr( $seq, $spos1, $spos2 - $spos1 );
+        $temp{'template'}{'seq'} =
+          substr( $temp_hit{'template'}{'seq'}, $spos1, $spos2 - $spos1 );
+        $bftr->hpush( \%temp_hit_data, Storable::dclone( \%temp ) );
+      }
+    }
+
+    # Sort hits
+    foreach my $n (
+      sort { $temp_hit_data{$a}{'from'} <=> $temp_hit_data{$b}{'from'} }
+      keys %temp_hit_data
+      )
+    {
+      $bftr->hpush( \%{ $hit_data{'hits'} }, \%{ $temp_hit_data{$n} } );
+    }
+    $bftr->hpush( \%result, \%hit_data );
+    $bftr->hadd( \%result, 'contig_name', $cname );
+  }
+  return %result;
+}
+
+sub get_hit_data {
+
+  # Describes a blast hit (see loadBlast)
+  # @_ = (hit_text)
+  # Returns a hash containing data from the hit_text
+  # See loadBlast for an example
+
+  my $text        = shift;
+  my %result      = ();
+  my $getn        = '.*?([-\\+]?\d?e?-?[\\d]+)';
+  my $get_score   = ".*?Score$getn";
+  my $get_expect  = ".*?Expect$getn";
+  my $get_ids     = ".*?Ident$getn$getn$getn";
+  my $get_seq     = '\s([^0-9]+)\s';
+  my $align_query = "Query$getn$get_seq$getn.*?Sbjct$getn$get_seq$getn";
+  my $total_query = $align_query;
+  $total_query =~ s/[\(\)]//g;
+  $text        =~ /$get_score$get_expect$get_ids/si;
+  my $score  = $1;
+  my $expect = $2;
+  if ($expect && $bftr->left($expect, 1) eq 'e'){
+    $expect = "1$expect";
+  }
+  my $ids    = $5;
+  $ids = $3 / $4 if ( $3 && $4 );
+
+  my @lines =
+    $bftr->isplit( "Query$getn$get_seq$getn.*?Sbjct$getn$get_seq$getn", $text );
+  my $nl     = @lines;
+  my $totext = '';
+  my $qtext  = '';
+  my $ttext  = '';
+  my $qfrom  = 0;
+  my $tfrom  = 0;
+  my $qto    = 0;
+  my $tto    = 0;
+  if ($nl) {
+
+    for ( my $i = 1 ; $i < $nl ; $i++ ) {
+      my $line = $lines[$i];
+      $line =~ /$align_query/si;
+      $qfrom = $1 if ( $i == 1 );
+      $qto   = $3 if ( $i == $nl - 1 );
+      $qtext .= $2;
+      $tfrom = $4 if ( $i == 1 );
+      $tto   = $6 if ( $i == $nl - 1 );
+      $ttext .= $5;
+      $line =~ /($total_query)/s;
+      $totext .= "$1\n\n";
+    }
+    $qtext =~ s/[^-*\w]//g;
+    $ttext =~ s/[^-*\w]//g;
+    $result{'text'}   = $totext;
+    $result{'score'}  = $score;
+    $result{'expect'} = $expect;
+    $result{'ids'}    = $ids;
+    
+    if ( $tfrom < $tto ) {
+      $result{'strand'} = 1;
+    }
+    else {
+      $result{'strand'} = -1;
+    }
+    
+    $result{'from'}   = $tfrom;# - 1;
+    $result{'to'}     = $tto;# - 1;
+    $result{'template'}{'from'} = $tfrom;# - $result{'strand'};
+    $result{'template'}{'to'}   = $tto;# - $result{'strand'};
+    $result{'template'}{'seq'}  = $ttext;
+    $result{'query'}{'from'}    = $qfrom;
+    $result{'query'}{'to'}      = $qto;
+    $result{'query'}{'seq'}     = $qtext;
+
+    #$result{'qtext'} = delinsert($qtext, $ttext);
+  }
+
+#%result = () if ($result{'to'} < $result{'from'});  # Empty if the frame is negative
+  return %result;
+}
+
+
+
+sub load_matrix {
+
+  # Loads a probability matrix for Blast operations
+  # @_ = (file)
+  # Returns a hash containing the assigned probability for
+  # every pair in the input matrix
+  # At this point, the file must be tab-delimited, with the
+  # data in a table format
+
+  my $file   = shift;
+  # Default to BLOSUM64
+  my %result = (
+  '**' => 1,
+	'*A' => -4,
+	'*B' => -4,
+	'*C' => -4,
+	'*D' => -4,
+	'*E' => -4,
+	'*F' => -4,
+	'*G' => -4,
+	'*H' => -4,
+	'*I' => -4,
+	'*K' => -4,
+	'*L' => -4,
+	'*M' => -4,
+	'*N' => -4,
+	'*P' => -4,
+	'*Q' => -4,
+	'*R' => -4,
+	'*S' => -4,
+	'*T' => -4,
+	'*V' => -4,
+	'*W' => -4,
+	'*X' => -4,
+	'*Y' => -4,
+	'*Z' => -4,
+	'A*' => -4,
+	'AA' => 4,
+	'AB' => -2,
+	'AC' => 0,
+	'AD' => -2,
+	'AE' => -1,
+	'AF' => -2,
+	'AG' => 0,
+	'AH' => -2,
+	'AI' => -1,
+	'AK' => -1,
+	'AL' => -1,
+	'AM' => -1,
+	'AN' => -2,
+	'AP' => -1,
+	'AQ' => -1,
+	'AR' => -1,
+	'AS' => 1,
+	'AT' => 0,
+	'AV' => 0,
+	'AW' => -3,
+	'AX' => -1,
+	'AY' => -2,
+	'AZ' => -1,
+	'B*' => -4,
+	'BA' => -2,
+	'BB' => 4,
+	'BC' => -3,
+	'BD' => 4,
+	'BE' => 1,
+	'BF' => -3,
+	'BG' => -1,
+	'BH' => 0,
+	'BI' => -3,
+	'BK' => 0,
+	'BL' => -4,
+	'BM' => -3,
+	'BN' => 3,
+	'BP' => -2,
+	'BQ' => 0,
+	'BR' => -1,
+	'BS' => 0,
+	'BT' => -1,
+	'BV' => -3,
+	'BW' => -4,
+	'BX' => -1,
+	'BY' => -3,
+	'BZ' => 1,
+	'C*' => -4,
+	'CA' => 0,
+	'CB' => -3,
+	'CC' => 9,
+	'CD' => -3,
+	'CE' => -4,
+	'CF' => -2,
+	'CG' => -3,
+	'CH' => -3,
+	'CI' => -1,
+	'CK' => -3,
+	'CL' => -1,
+	'CM' => -1,
+	'CN' => -3,
+	'CP' => -3,
+	'CQ' => -3,
+	'CR' => -3,
+	'CS' => -1,
+	'CT' => -1,
+	'CV' => -1,
+	'CW' => -2,
+	'CX' => -1,
+	'CY' => -2,
+	'CZ' => -3,
+	'D*' => -4,
+	'DA' => -2,
+	'DB' => 4,
+	'DC' => -3,
+	'DD' => 6,
+	'DE' => 2,
+	'DF' => -3,
+	'DG' => -1,
+	'DH' => -1,
+	'DI' => -3,
+	'DK' => -1,
+	'DL' => -4,
+	'DM' => -3,
+	'DN' => 1,
+	'DP' => -1,
+	'DQ' => 0,
+	'DR' => -2,
+	'DS' => 0,
+	'DT' => -1,
+	'DV' => -3,
+	'DW' => -4,
+	'DX' => -1,
+	'DY' => -3,
+	'DZ' => 1,
+	'E*' => -4,
+	'EA' => -1,
+	'EB' => 1,
+	'EC' => -4,
+	'ED' => 2,
+	'EE' => 5,
+	'EF' => -3,
+	'EG' => -2,
+	'EH' => 0,
+	'EI' => -3,
+	'EK' => 1,
+	'EL' => -3,
+	'EM' => -2,
+	'EN' => 0,
+	'EP' => -1,
+	'EQ' => 2,
+	'ER' => 0,
+	'ES' => 0,
+	'ET' => -1,
+	'EV' => -2,
+	'EW' => -3,
+	'EX' => -1,
+	'EY' => -2,
+	'EZ' => 4,
+	'F*' => -4,
+	'FA' => -2,
+	'FB' => -3,
+	'FC' => -2,
+	'FD' => -3,
+	'FE' => -3,
+	'FF' => 6,
+	'FG' => -3,
+	'FH' => -1,
+	'FI' => 0,
+	'FK' => -3,
+	'FL' => 0,
+	'FM' => 0,
+	'FN' => -3,
+	'FP' => -4,
+	'FQ' => -3,
+	'FR' => -3,
+	'FS' => -2,
+	'FT' => -2,
+	'FV' => -1,
+	'FW' => 1,
+	'FX' => -1,
+	'FY' => 3,
+	'FZ' => -3,
+	'G*' => -4,
+	'GA' => 0,
+	'GB' => -1,
+	'GC' => -3,
+	'GD' => -1,
+	'GE' => -2,
+	'GF' => -3,
+	'GG' => 6,
+	'GH' => -2,
+	'GI' => -4,
+	'GK' => -2,
+	'GL' => -4,
+	'GM' => -3,
+	'GN' => 0,
+	'GP' => -2,
+	'GQ' => -2,
+	'GR' => -2,
+	'GS' => 0,
+	'GT' => -2,
+	'GV' => -3,
+	'GW' => -2,
+	'GX' => -1,
+	'GY' => -3,
+	'GZ' => -2,
+	'H*' => -4,
+	'HA' => -2,
+	'HB' => 0,
+	'HC' => -3,
+	'HD' => -1,
+	'HE' => 0,
+	'HF' => -1,
+	'HG' => -2,
+	'HH' => 8,
+	'HI' => -3,
+	'HK' => -1,
+	'HL' => -3,
+	'HM' => -2,
+	'HN' => 1,
+	'HP' => -2,
+	'HQ' => 0,
+	'HR' => 0,
+	'HS' => -1,
+	'HT' => -2,
+	'HV' => -3,
+	'HW' => -2,
+	'HX' => -1,
+	'HY' => 2,
+	'HZ' => 0,
+	'I*' => -4,
+	'IA' => -1,
+	'IB' => -3,
+	'IC' => -1,
+	'ID' => -3,
+	'IE' => -3,
+	'IF' => 0,
+	'IG' => -4,
+	'IH' => -3,
+	'II' => 4,
+	'IK' => -3,
+	'IL' => 2,
+	'IM' => 1,
+	'IN' => -3,
+	'IP' => -3,
+	'IQ' => -3,
+	'IR' => -3,
+	'IS' => -2,
+	'IT' => -1,
+	'IV' => 3,
+	'IW' => -3,
+	'IX' => -1,
+	'IY' => -1,
+	'IZ' => -3,
+	'K*' => -4,
+	'KA' => -1,
+	'KB' => 0,
+	'KC' => -3,
+	'KD' => -1,
+	'KE' => 1,
+	'KF' => -3,
+	'KG' => -2,
+	'KH' => -1,
+	'KI' => -3,
+	'KK' => 5,
+	'KL' => -2,
+	'KM' => -1,
+	'KN' => 0,
+	'KP' => -1,
+	'KQ' => 1,
+	'KR' => 2,
+	'KS' => 0,
+	'KT' => -1,
+	'KV' => -2,
+	'KW' => -3,
+	'KX' => -1,
+	'KY' => -2,
+	'KZ' => 1,
+	'L*' => -4,
+	'LA' => -1,
+	'LB' => -4,
+	'LC' => -1,
+	'LD' => -4,
+	'LE' => -3,
+	'LF' => 0,
+	'LG' => -4,
+	'LH' => -3,
+	'LI' => 2,
+	'LK' => -2,
+	'LL' => 4,
+	'LM' => 2,
+	'LN' => -3,
+	'LP' => -3,
+	'LQ' => -2,
+	'LR' => -2,
+	'LS' => -2,
+	'LT' => -1,
+	'LV' => 1,
+	'LW' => -2,
+	'LX' => -1,
+	'LY' => -1,
+	'LZ' => -3,
+	'M*' => -4,
+	'MA' => -1,
+	'MB' => -3,
+	'MC' => -1,
+	'MD' => -3,
+	'ME' => -2,
+	'MF' => 0,
+	'MG' => -3,
+	'MH' => -2,
+	'MI' => 1,
+	'MK' => -1,
+	'ML' => 2,
+	'MM' => 5,
+	'MN' => -2,
+	'MP' => -2,
+	'MQ' => 0,
+	'MR' => -1,
+	'MS' => -1,
+	'MT' => -1,
+	'MV' => 1,
+	'MW' => -1,
+	'MX' => -1,
+	'MY' => -1,
+	'MZ' => -1,
+	'N*' => -4,
+	'NA' => -2,
+	'NB' => 3,
+	'NC' => -3,
+	'ND' => 1,
+	'NE' => 0,
+	'NF' => -3,
+	'NG' => 0,
+	'NH' => 1,
+	'NI' => -3,
+	'NK' => 0,
+	'NL' => -3,
+	'NM' => -2,
+	'NN' => 6,
+	'NP' => -2,
+	'NQ' => 0,
+	'NR' => 0,
+	'NS' => 1,
+	'NT' => 0,
+	'NV' => -3,
+	'NW' => -4,
+	'NX' => -1,
+	'NY' => -2,
+	'NZ' => 0,
+	'P*' => -4,
+	'PA' => -1,
+	'PB' => -2,
+	'PC' => -3,
+	'PD' => -1,
+	'PE' => -1,
+	'PF' => -4,
+	'PG' => -2,
+	'PH' => -2,
+	'PI' => -3,
+	'PK' => -1,
+	'PL' => -3,
+	'PM' => -2,
+	'PN' => -2,
+	'PP' => 7,
+	'PQ' => -1,
+	'PR' => -2,
+	'PS' => -1,
+	'PT' => -1,
+	'PV' => -2,
+	'PW' => -4,
+	'PX' => -1,
+	'PY' => -3,
+	'PZ' => -1,
+	'Q*' => -4,
+	'QA' => -1,
+	'QB' => 0,
+	'QC' => -3,
+	'QD' => 0,
+	'QE' => 2,
+	'QF' => -3,
+	'QG' => -2,
+	'QH' => 0,
+	'QI' => -3,
+	'QK' => 1,
+	'QL' => -2,
+	'QM' => 0,
+	'QN' => 0,
+	'QP' => -1,
+	'QQ' => 5,
+	'QR' => 1,
+	'QS' => 0,
+	'QT' => -1,
+	'QV' => -2,
+	'QW' => -2,
+	'QX' => -1,
+	'QY' => -1,
+	'QZ' => 3,
+	'R*' => -4,
+	'RA' => -1,
+	'RB' => -1,
+	'RC' => -3,
+	'RD' => -2,
+	'RE' => 0,
+	'RF' => -3,
+	'RG' => -2,
+	'RH' => 0,
+	'RI' => -3,
+	'RK' => 2,
+	'RL' => -2,
+	'RM' => -1,
+	'RN' => 0,
+	'RP' => -2,
+	'RQ' => 1,
+	'RR' => 5,
+	'RS' => -1,
+	'RT' => -1,
+	'RV' => -3,
+	'RW' => -3,
+	'RX' => -1,
+	'RY' => -2,
+	'RZ' => 0,
+	'S*' => -4,
+	'SA' => 1,
+	'SB' => 0,
+	'SC' => -1,
+	'SD' => 0,
+	'SE' => 0,
+	'SF' => -2,
+	'SG' => 0,
+	'SH' => -1,
+	'SI' => -2,
+	'SK' => 0,
+	'SL' => -2,
+	'SM' => -1,
+	'SN' => 1,
+	'SP' => -1,
+	'SQ' => 0,
+	'SR' => -1,
+	'SS' => 4,
+	'ST' => 1,
+	'SV' => -2,
+	'SW' => -3,
+	'SX' => -1,
+	'SY' => -2,
+	'SZ' => 0,
+	'T*' => -4,
+	'TA' => 0,
+	'TB' => -1,
+	'TC' => -1,
+	'TD' => -1,
+	'TE' => -1,
+	'TF' => -2,
+	'TG' => -2,
+	'TH' => -2,
+	'TI' => -1,
+	'TK' => -1,
+	'TL' => -1,
+	'TM' => -1,
+	'TN' => 0,
+	'TP' => -1,
+	'TQ' => -1,
+	'TR' => -1,
+	'TS' => 1,
+	'TT' => 5,
+	'TV' => 0,
+	'TW' => -2,
+	'TX' => -1,
+	'TY' => -2,
+	'TZ' => -1,
+	'V*' => -4,
+	'VA' => 0,
+	'VB' => -3,
+	'VC' => -1,
+	'VD' => -3,
+	'VE' => -2,
+	'VF' => -1,
+	'VG' => -3,
+	'VH' => -3,
+	'VI' => 3,
+	'VK' => -2,
+	'VL' => 1,
+	'VM' => 1,
+	'VN' => -3,
+	'VP' => -2,
+	'VQ' => -2,
+	'VR' => -3,
+	'VS' => -2,
+	'VT' => 0,
+	'VV' => 4,
+	'VW' => -3,
+	'VX' => -1,
+	'VY' => -1,
+	'VZ' => -2,
+	'W*' => -4,
+	'WA' => -3,
+	'WB' => -4,
+	'WC' => -2,
+	'WD' => -4,
+	'WE' => -3,
+	'WF' => 1,
+	'WG' => -2,
+	'WH' => -2,
+	'WI' => -3,
+	'WK' => -3,
+	'WL' => -2,
+	'WM' => -1,
+	'WN' => -4,
+	'WP' => -4,
+	'WQ' => -2,
+	'WR' => -3,
+	'WS' => -3,
+	'WT' => -2,
+	'WV' => -3,
+	'WW' => 11,
+	'WX' => -1,
+	'WY' => 2,
+	'WZ' => -3,
+	'X*' => -4,
+	'XA' => -1,
+	'XB' => -1,
+	'XC' => -1,
+	'XD' => -1,
+	'XE' => -1,
+	'XF' => -1,
+	'XG' => -1,
+	'XH' => -1,
+	'XI' => -1,
+	'XK' => -1,
+	'XL' => -1,
+	'XM' => -1,
+	'XN' => -1,
+	'XP' => -1,
+	'XQ' => -1,
+	'XR' => -1,
+	'XS' => -1,
+	'XT' => -1,
+	'XV' => -1,
+	'XW' => -1,
+	'XX' => -1,
+	'XY' => -1,
+	'XZ' => -1,
+	'Y*' => -4,
+	'YA' => -2,
+	'YB' => -3,
+	'YC' => -2,
+	'YD' => -3,
+	'YE' => -2,
+	'YF' => 3,
+	'YG' => -3,
+	'YH' => 2,
+	'YI' => -1,
+	'YK' => -2,
+	'YL' => -1,
+	'YM' => -1,
+	'YN' => -2,
+	'YP' => -3,
+	'YQ' => -1,
+	'YR' => -2,
+	'YS' => -2,
+	'YT' => -2,
+	'YV' => -1,
+	'YW' => 2,
+	'YX' => -1,
+	'YY' => 7,
+	'YZ' => -2,
+	'Z*' => -4,
+	'ZA' => -1,
+	'ZB' => 1,
+	'ZC' => -3,
+	'ZD' => 1,
+	'ZE' => 4,
+	'ZF' => -3,
+	'ZG' => -2,
+	'ZH' => 0,
+	'ZI' => -3,
+	'ZK' => 1,
+	'ZL' => -3,
+	'ZM' => -1,
+	'ZN' => 0,
+	'ZP' => -1,
+	'ZQ' => 3,
+	'ZR' => 0,
+	'ZS' => 0,
+	'ZT' => -1,
+	'ZV' => -2,
+	'ZW' => -3,
+	'ZX' => -1,
+	'ZY' => -2,
+	'ZZ' => 4
+  );
+  if (-e $file){
+    open( IN, $file );
+    my $line = '#';
+    while ($line && $line eq '#'){
+      $line = <IN>;
+      $line = '#' if ($line && $bftr->left($line, 1) eq '#');
+    }
+    my @hor = split( /\s+/, $line );
+    shift @hor;
+    while (<IN>) {
+      my @fields = split(/\s+/);
+      my $fleter = shift @fields;
+      for ( my $i = 0 ; $i < @hor ; $i++ ) {
+        my $key = uc("$hor[$i]$fleter");
+        my $val = $fields[$i];
+        $key =~ s/[^\w\d\-\.\*]//g;
+        $val =~ s/[^\w\d\-\.\*]//g;
+        $result{$key} = $val;
+      }
+    }
+    close IN;
+  }
+  return %result;
+}
+
+
+#########################Debug######################
+sub hash_to_string {
+  my $hash_ref = shift;
+  my $tab      = shift;
+  $tab = 1 unless ($tab);
+  my $result = '';
+  my @keys   = keys %$hash_ref;
+  foreach my $key ( sort { lc($a) cmp lc($b) } @keys ) {
+
+    #my @s = keys %{ $hash_ref->{$key} };
+    #my $s = @s;
+    if ( ref( $hash_ref->{$key} ) eq 'HASH' ) {
+      my $text = $hash_ref->{$key};
+      my $t = sp($tab) . sp( length("$key => "), " " );
+      $text =~ s/\n/\n$t/g;
+      $result .=
+          sp($tab)
+        . "$key => $text\n"
+        . hash_to_string( \%{ $hash_ref->{$key} }, $tab + 1 );
+    }
+    elsif ( ref( $hash_ref->{$key} ) eq 'ARRAY' ) {
+      $result .=
+        sp($tab) . "$key =>" . join( ', ', @{ $hash_ref->{$key} } ) . "\n";
+    }
+    else {
+      my $text = $hash_ref->{$key};
+      my $t = sp($tab) . sp( length("$key => "), " " );
+      $text =~ s/\n/\n$t/g;
+      $result .= sp($tab) . "$key => $text\n";
+    }
+  }
+  return $result;
+}
+
+sub sp {
+  my $n   = shift;
+  my $pad = shift;
+  $pad = "\t" unless ($pad);
+  return '' unless ($n);
+  my $result;
+  for ( my $i = 0 ; $i < $n ; $i++ ) {
+    $result .= $pad;
+  }
+  return $result;
+}
+
+sub temp {
+  my $hash   = shift;
+  my $result = "";
+  my $n      = $bftr->getnkeys( \%{ $hash->{0}{'hits'} } );
+  for ( my $i = 0 ; $i < $n ; $i++ ) {
+    my $s = "";
+    if ( $hash->{0}{'hits'}{$i}{'strand'} == 1 ) {
+      $s = '--->';
+    }
+    else {
+      $s = '<---';
+    }
+    my $alig = $hash->{0}{'hits'}{$i}{'text'};
+    $result .= "$i\t$s\n";
+    $result .= "$alig\n\n\n";
+  }
+  return $result;
+}
+
+
+=head1 NAME
+
+BlastSniffer, a script for gene localization based on
+similarity.
+
+=head1 SYNOPSIS
+
+bsniffer [project_name] [gene_name]
+
+=head1 DESCRIPTION
+
+This program allows the user to define the location of a set
+of genes in a set of genomic contigs. It is particularly
+suited for similarity-based predictions applied to gene
+families. Usually, GeneTuner is run downstream of
+BlastSniffer to define the exact exon boundaries of the
+gene. The purpose of both programs is to automatically
+perform several time-consuming steps in the manual
+annotation of genes by homology.
+
+Usually, annotations start with a I<TBLASTN> comparison
+between a known protein and a genomic sequence. The user
+must then decide which resulting hits correspond to I<bona
+fide> exons of new putative genes. BlastSniffer handles this
+task. Then, every exon junction has to be manually assessed
+and corrected, and the new gene must be rebuilt by copying
+the specified subsequences from the template contig.
+GeneTuner lets the user choose exon junctions, and also add
+and remove exons, directly from the genomic sequence. To
+help this task, the template sequence is shown aligned to
+the contig.
+
+The recommended procedure to use these programs consists of
+the following steps:
+
+=over
+
+=item 1 Store all of the starting protein sequences in one
+folder (F<ppath>) with a given extension (F<aa_ext>).
+Optionally, store the corresponding nucleotide sequences
+with the same names in a different folder (F<npath>) and/or
+with a different extension (F<nt_ext>).
+
+=item 2 Run F<TBLASTN> to compare each of the starting
+protein sequences with the template genomic sequence
+(F<dbpath>). Store the output files in a folder (F<tbnpath>)
+with the extension F<.tbn>.
+
+=item 3 Run BlastSniffer on those files and decide which
+BLAST hits describe each gene.
+
+=item 4 Open GeneTuner and load the project files created by
+BlastSniffer. See GeneTuner documentation.
+
+=item 5 Edit the predicted exons, save the result, and exit.
+Repeat steps 4 and 5 until you have processed every F<tbn>
+file.
+
+=back
+
+=head2 Welcome screen
+
+Unless a valid project name is provided in the command line,
+the user will be taken to the welcome screen. This screen
+allows the user to create a new project or load an existing
+project. Once a project is created or loaded, BlastSniffer
+processes the next F<tbn> file and takes the user to the
+edition screen.
+
+=head2 Simplified TBLASTN file
+
+Once a F<tbn> file is loaded, a new subfolder is created at
+the results folder with the name of the gene. Inside this
+new folder, a second F<tbn> file is created with a
+simplified format:
+
+ c19h_usp10
+
+ Lenght: 798
+
+ >chr11
+
+
+ 0 ---> *c19h_usp1*
+ Query: 8        YIFGDFSPDEFNQFFVTPRSSVEL 31
+                 YIFG+FSPDEFNQFFVTPR SVE+
+ Sbjct: 18795784 YIFGEFSPDEFNQFFVTPRCSVEV 18795855
+
+
+ ...
+
+
+ 7 --->
+ Query: 484      ALGDKIVRDIRPGAAFEPTYIYRLLTVNKSSLSEK 518
+                 ALGDKIVRDIRPGAAFEPTYIYRLLTV KSSLSEK
+ Sbjct: 18813207 ALGDKIVRDIRPGAAFEPTYIYRLLTVIKSSLSEK
+18813311
+
+
+
+ 8 --->
+ Query: 518      KGRQEDAEEYLGFILNGLHEEMLNLKKLLSPSNE 551
+                 +GRQEDAEEYLGFILNGLHEEML LKKLLSP NE
+ Sbjct: 18814019 QGRQEDAEEYLGFILNGLHEEMLTLKKLLSPHNE 18814120
+
+
+This format gives, for each hit, a hit number for
+identification, the direction of the hit ('-->' for + and
+'<--' for -), and a warning if this hit has been used in
+another annotation. This allows the description of a gene as
+a combination of hit numbers. Users can read this file at
+this point to decide which combination of hits best
+describes the novel gene.
+
+On the other hand, BlastSniffer considers all of the
+possible hit combinations and sets a raw score for them. The
+higher the score, the better the resulting alignment.
+However, other reasons may lead the user to choose a
+combination with a low score. Therefore, BlastSniffer sorts
+the combinations and shows them to the user in the edition
+screen.
+
+=head2 Edition screen
+
+These are the elements of the edition screen:
+
+ **************
+ c19h_usp10                          (Gene name          )
+ Contig: Chr11                       (Contig             )
+ Combination: 0                      (Combination number )
+ Raw score: 2774
+ 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0    (Current combination)
+ ************************
+ ************************
+ 1.- Accept combination
+ 2.- Previous combination
+ 3.- Next combination
+ 4.- Previous contig
+ 5.- Next contig
+ 6.- Enter manually
+ 7.- Mark used hits
+ 8.- Pass gene
+ 9.- Exit
+ ************************
+ ************************
+ Please type option number
+
+
+
+=over
+
+=item 1. Accept current combination, save result, and go to
+next gene.
+
+=item 2. Show previous combination (better score).
+
+=item 3. Show next combination (worse score).
+
+=item 4. Go to previous contig.
+
+=item 5. Go to next contig.
+
+=item 6. Enter a combination manually.
+
+=item 7. Modify the new F<tbn> file to show which hits have
+been used in the annotation of other genomes.
+
+=item 8. Save nothing and continue to next gene. GeneTuner
+will ignore this gene. Useful if there is no orthologue of
+the query protein in the template genome.
+
+=item 9. Exit. Nothing will be saved for the current gene,
+but GeneTuner will not ignore this entry.
+
+=back
+
+At the begining, the hit combination with the best raw score
+is shown. At this point, the user may want to I<Mark used
+hits> to modify the F<tbn> file and make sure that a hit is
+not used in more than one gene. Depending on personal
+preferences, several workflows are feasible. Some users may
+start with the combinations offered by BlastSniffer and
+decide which one is correct for the gene. Other users may
+prefer to read the simplified F<tbn> file and decide which
+combination describes the gene without any previous advice.
+Once the decission has been made, users must make sure that
+the correct contig is displayed at the edition screen. If
+not, it can be reached by repeatedly going to I<previous
+contig> or I<next contig>. Then, the combination can be
+reached by repeatedly diplaying I<previous combination> or
+I<next combination>. Users can also enter the combination
+manually by providing a properly sorted list of hit numbers
+separated by commas or spaces.
+
+It must be noted that the algorithm in BlastSniffer only
+considers sequence similarity. This does not guarantee that
+a combination describes a gene just because that combination
+has the best score.
+
+
+=head2 Project files
+
+Project files are saved into the F<projects> folder with
+F<.gt> extension. They contain the following information:
+
+ tbnpath  => path to the folder where the starting ".tbn"
+             files are stored
+ basepath => path to the folder where the result folders
+             will be stored
+ dbpath   => path to the genomic (template) sequence
+ ppath    => path to the starting protein sequences folder
+ aa_ext   => extension of the starting protein sequences
+ npath    => path to the starting nucleotide sequences
+             folder (optional)
+ nt_ext   => extension of the starting nucleotide sequences
+             (optional)
+
+Both GeneTuner and BlastSniffer can create compatible
+project files from user input.
+
+=head1 ARGUMENTS
+
+ --help        print this help
+
+=head1 OPTIONS
+
+none implemented
+
+=head1 INPUT
+
+The input for BlastSniffer is a set of TBLASTN results in
+text files with extension F<tbn>.
+
+=head1 OUTPUT
+
+=over
+
+=item * An extensible markup language (xml) file with a
+description of the gene that can be read by GeneTuner.
+
+=item * A file called F<warnings.txt> with a summary of
+problems found during the reconstruction of the gene.
+
+=back
+
+=head1 LICENSE
+
+This program is free software and can be redistributed under
+the same terms
+as Perl. See
+http://www.perl.com/pub/a/language/misc/Artistic.html
+
+
+=head1 AUTHOR
+
+Copyright (C) 2008, Victor Quesada
+
+e-mail: quesadavictor@uniovi.es
+
+=cut
+
+
+

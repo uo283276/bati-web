@@ -32,44 +32,62 @@
           <div class="flex-1">
             <div class="flex items-center gap-2">
               <h4 class="font-semibold text-lg">{{ p.name }}</h4>
-              <p class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+              <p
+                class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
                 {{ p.filename }}
               </p>
             </div>
-            
+
             {% set prog = p.progress %}
             {% if prog.total > 0 %}
-              <div class="mt-2 flex items-center justify-between text-sm text-slate-500 mb-1">
-                <span><strong class="text-slate-700">{{ prog.completed }}</strong> / {{ prog.total }} genes processed</span>
-                <span class="text-xs">{{ (prog.completed / prog.total * 100)|round|int }}%</span>
-              </div>
-              <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden flex border border-slate-200/50">
-                  <div class="h-full bg-emerald-500 transition-all duration-500 ease-out" style="width: {{ (prog.accepted / prog.total * 100) }}%"></div>
-                  <div class="h-full bg-red-400 transition-all duration-500 ease-out" style="width: {{ (prog.skipped / prog.total * 100) }}%"></div>
-              </div>
-              <div class="mt-1.5 flex gap-3 text-[10px] uppercase font-bold tracking-wider text-slate-400">
-                  <span class="flex items-center gap-1"><div class="w-2 h-2 rounded-full bg-emerald-500"></div> {{ prog.accepted }} Accepted</span>
-                  <span class="flex items-center gap-1"><div class="w-2 h-2 rounded-full bg-red-400"></div> {{ prog.skipped }} Skipped</span>
-                  <span class="flex items-center gap-1"><div class="w-2 h-2 rounded-full bg-slate-200 border border-slate-300"></div> {{ prog.pending }} Pending</span>
-              </div>
+            <div class="mt-2 flex items-center justify-between text-sm text-slate-500 mb-1">
+              <span><strong class="text-slate-700">{{ prog.completed }}</strong> / {{ prog.total }} genes
+                processed</span>
+              <span class="text-xs">{{ (prog.completed / prog.total * 100)|round|int }}%</span>
+            </div>
+            <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden flex border border-slate-200/50">
+              <div class="h-full bg-emerald-500 transition-all duration-500 ease-out"
+                style="width: {{ (prog.accepted / prog.total * 100) }}%"></div>
+              <div class="h-full bg-red-400 transition-all duration-500 ease-out"
+                style="width: {{ (prog.skipped / prog.total * 100) }}%"></div>
+              <div class="h-full bg-amber-400 transition-all duration-500 ease-out"
+                style="width: {{ (prog.no_hits / prog.total * 100) }}%"></div>
+            </div>
+            <div class="mt-1.5 flex flex-wrap gap-3 text-[10px] uppercase font-bold tracking-wider text-slate-400">
+              <span class="flex items-center gap-1">
+                <div class="w-2 h-2 rounded-full bg-emerald-500"></div> {{ prog.accepted }} Accepted
+              </span>
+              <span class="flex items-center gap-1">
+                <div class="w-2 h-2 rounded-full bg-red-400"></div> {{ prog.skipped }} Skipped
+              </span>
+              <span class="flex items-center gap-1">
+                <div class="w-2 h-2 rounded-full bg-amber-400"></div> {{ prog.no_hits }} No hits
+              </span>
+              <span class="flex items-center gap-1">
+                <div class="w-2 h-2 rounded-full bg-slate-200 border border-slate-300"></div> {{ prog.pending }} Pending
+              </span>
+            </div>
             {% else %}
-              <p class="mt-2 text-sm text-slate-500">No TBEX output detected yet.</p>
+            <p class="mt-2 text-sm text-slate-500">No TBEX output detected yet.</p>
             {% endif %}
           </div>
 
           <div class="relative z-10 flex flex-wrap items-center gap-2 shrink-0">
-            <button id="btn-tbex-{{loop.index}}" type="button" onclick="loadTbex('{{ p.filename }}', {{loop.index}})" class="flex items-center rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50 shadow-sm transition-all focus:ring-2 focus:ring-slate-200">
+            <button id="btn-tbex-{{loop.index}}" type="button" onclick="loadTbex('{{ p.filename }}', {{loop.index}})"
+              class="flex items-center rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50 shadow-sm transition-all focus:ring-2 focus:ring-slate-200">
               TBEX load
             </button>
-            <div id="status-tbex-{{loop.index}}" class="hidden text-xs text-slate-400 italic animate-pulse">Running TBEX...</div>
-            
-            <button type="button"
-              onclick="window.location.href='/projects/{{ p.filename }}/bsniffer-load';"
+            <div id="status-tbex-{{loop.index}}" class="hidden text-xs text-slate-400 italic animate-pulse">Running
+              TBEX...</div>
+
+            <button type="button" onclick="window.location.href='/projects/{{ p.filename }}/bsniffer-load';"
               class="rounded-lg border border-line bg-blue-50 text-blue-700 px-3 py-2 text-sm font-medium hover:bg-blue-100 shadow-sm transition-all focus:ring-2 focus:ring-blue-200">
               BSniffer load
             </button>
             <form action="/projects/{{ p.filename }}/genetuner/auto" method="get" class="inline">
-              <button type="submit" class="rounded-lg border border-line bg-emerald-50 text-emerald-700 px-3 py-2 text-sm font-medium hover:bg-emerald-100 shadow-sm transition-all focus:ring-2 focus:ring-emerald-200">Launch GeneTuner</button>
+              <button type="submit"
+                class="rounded-lg border border-line bg-emerald-50 text-emerald-700 px-3 py-2 text-sm font-medium hover:bg-emerald-100 shadow-sm transition-all focus:ring-2 focus:ring-emerald-200">Launch
+                GeneTuner</button>
             </form>
             {% if p.bgmix_ready %}
             <a href="/projects/{{ p.filename }}/bgmix/start"
@@ -77,36 +95,54 @@
               {% if p.bgmix_completed %}✓ BGmix{% else %}● BGmix{% endif %}
             </a>
             {% endif %}
-            <button type="button" onclick="document.getElementById('details-{{loop.index}}').classList.toggle('hidden'); document.getElementById('icon-{{loop.index}}').classList.toggle('rotate-180');" class="p-2 border border-line bg-white/50 text-slate-400 hover:text-slate-600 rounded-lg transition-transform hover:bg-slate-50">
-              <svg id="icon-{{loop.index}}" xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+            <button type="button"
+              onclick="document.getElementById('details-{{loop.index}}').classList.toggle('hidden'); document.getElementById('icon-{{loop.index}}').classList.toggle('rotate-180');"
+              class="p-2 border border-line bg-white/50 text-slate-400 hover:text-slate-600 rounded-lg transition-transform hover:bg-slate-50">
+              <svg id="icon-{{loop.index}}" xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 transition-transform"
+                fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+              </svg>
             </button>
           </div>
         </div>
-        
+
         <!-- Expanded Details Grid -->
         <div id="details-{{loop.index}}" class="mt-4 pt-4 border-t border-line hidden">
-            <h5 class="text-sm font-semibold text-slate-800 mb-3">Gene Status Breakdown</h5>
-            {% if p.genes %}
-            <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
-                {% for gene in p.genes %}
-                    <div class="px-3 py-2 rounded-lg text-[11px] font-medium border flex items-center justify-between
+          <h5 class="text-sm font-semibold text-slate-800 mb-3">Gene Status Breakdown</h5>
+          {% if p.genes %}
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
+            {% for gene in p.genes %}
+            <div class="px-3 py-2 rounded-lg text-[11px] font-medium border flex items-center justify-between
                         {% if gene.status == 'accepted' %} bg-emerald-50 border-emerald-200 text-emerald-700
                         {% elif gene.status == 'skipped' %} bg-red-50 border-red-200 text-red-700
+                        {% elif gene.status == 'no_hits' %} bg-amber-50 border-amber-200 text-amber-700
                         {% else %} bg-slate-50 border-slate-200 text-slate-600 {% endif %}">
-                        <span class="truncate pr-2 uppercase" title="{{ gene.name }}">{{ gene.name }}</span>
-                        {% if gene.status == 'accepted' %}
-                            <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
-                        {% elif gene.status == 'skipped' %}
-                            <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                        {% else %}
-                            <svg class="w-3.5 h-3.5 shrink-0 opacity-50" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                        {% endif %}
-                    </div>
-                {% endfor %}
+              <span class="truncate pr-2 uppercase" title="{{ gene.name }}">{{ gene.name }}</span>
+              {% if gene.status == 'accepted' %}
+              <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+              </svg>
+              {% elif gene.status == 'skipped' %}
+              <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+              {% elif gene.status == 'no_hits' %}
+              <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <circle cx="12" cy="12" r="9" stroke-width="2"></circle>
+                <line x1="6" y1="6" x2="18" y2="18" stroke-width="2"></line>
+              </svg>
+              {% else %}
+              <svg class="w-3.5 h-3.5 shrink-0 opacity-50" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              {% endif %}
             </div>
-            {% else %}
-                <p class="text-sm text-slate-500 italic">No genes available.</p>
-            {% endif %}
+            {% endfor %}
+          </div>
+          {% else %}
+          <p class="text-sm text-slate-500 italic">No genes available.</p>
+          {% endif %}
         </div>
       </div>
       {% endfor %}
@@ -143,7 +179,7 @@
     <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
       <h3 class="text-base font-semibold">Design note</h3>
       <p class="mt-1 text-sm text-muted">
-        The UI is still in development, with major testing and bug checking pending.
+        The UI is in its beta version, with testing and bug checking pending.
       </p>
     </div>
   </div>
@@ -154,39 +190,48 @@
 <div id="toast-container" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2"></div>
 
 <script>
-    async function loadTbex(gtFilename, loopIndex) {
-        const btn = document.getElementById(`btn-tbex-${loopIndex}`);
-        const statusEl = document.getElementById(`status-tbex-${loopIndex}`);
-        const originalContent = btn.innerHTML;
+  window.addEventListener('DOMContentLoaded', () => {
+    const params = new URLSearchParams(window.location.search);
+    const msg = params.get('msg');
+    if (msg) {
+      showToast('Notice', msg, 'success');
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  });
 
-        // Disable button & show spinner
-        btn.disabled = true;
-        btn.classList.add('opacity-50', 'cursor-not-allowed');
-        btn.innerHTML = `
+  async function loadTbex(gtFilename, loopIndex) {
+    const btn = document.getElementById(`btn-tbex-${loopIndex}`);
+    const statusEl = document.getElementById(`status-tbex-${loopIndex}`);
+    const originalContent = btn.innerHTML;
+
+    // Disable button & show spinner
+    btn.disabled = true;
+    btn.classList.add('opacity-50', 'cursor-not-allowed');
+    btn.innerHTML = `
             <svg class="animate-spin -ml-1 mr-2 h-4 w-4 text-slate-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                 <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                 <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
             </svg>
             Starting...
         `;
-        if (statusEl) { statusEl.textContent = 'Starting TBEX...'; statusEl.classList.remove('hidden'); }
+    if (statusEl) { statusEl.textContent = 'Starting TBEX...'; statusEl.classList.remove('hidden'); }
 
-        try {
-            // Start the background job
-            const startRes = await fetch(`/projects/${gtFilename}/tbex-load`, { method: 'POST' });
-            if (!startRes.ok) {
-                const err = await startRes.json().catch(() => ({}));
-                showToast('Error', err.detail || 'Failed to start TBEX', 'error');
-                return;
-            }
-            const startData = await startRes.json();
-            if (startData.status === 'error') {
-                showToast('Error', startData.message || 'TBEX failed to start', 'error');
-                return;
-            }
+    try {
+      // Start the background job
+      const startRes = await fetch(`/projects/${gtFilename}/tbex-load`, { method: 'POST' });
+      if (!startRes.ok) {
+        const err = await startRes.json().catch(() => ({}));
+        showToast('Error', err.detail || 'Failed to start TBEX', 'error');
+        return;
+      }
+      const startData = await startRes.json();
+      if (startData.status === 'error') {
+        showToast('Error', startData.message || 'TBEX failed to start', 'error');
+        return;
+      }
 
-            // Poll for completion
-            if (statusEl) btn.innerHTML = `
+      // Poll for completion
+      if (statusEl) btn.innerHTML = `
                 <svg class="animate-spin -ml-1 mr-2 h-4 w-4 text-slate-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                     <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                     <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
@@ -194,58 +239,58 @@
                 Running TBEX...
             `;
 
-            let elapsed = 0;
-            const maxWait = 300; // 5 minutes max
-            while (elapsed < maxWait) {
-                await new Promise(r => setTimeout(r, 3000));
-                elapsed += 3;
+      let elapsed = 0;
+      const maxWait = 300; // 5 minutes max
+      while (elapsed < maxWait) {
+        await new Promise(r => setTimeout(r, 3000));
+        elapsed += 3;
 
-                if (statusEl) statusEl.textContent = `TBEX running... (${elapsed}s)`;
+        if (statusEl) statusEl.textContent = `TBEX running... (${elapsed}s)`;
 
-                const pollRes = await fetch(`/projects/${gtFilename}/tbex-status`);
-                if (!pollRes.ok) continue;
+        const pollRes = await fetch(`/projects/${gtFilename}/tbex-status`);
+        if (!pollRes.ok) continue;
 
-                const pollData = await pollRes.json();
+        const pollData = await pollRes.json();
 
-                if (pollData.status === 'running') continue;
+        if (pollData.status === 'running') continue;
 
-                if (pollData.status === 'success') {
-                    showToast('✓ TBEX Complete', pollData.message, 'success');
-                    setTimeout(() => window.location.reload(), 1500);
-                    return;
-                }
-
-                if (pollData.status === 'error') {
-                    showToast('TBEX Error', pollData.message + (pollData.stderr ? '\n' + pollData.stderr.slice(0, 200) : ''), 'error');
-                    return;
-                }
-            }
-
-            showToast('Timeout', 'TBEX is taking longer than expected. Check your runs directory.', 'error');
-
-        } catch (err) {
-            showToast('Error', 'Network or server error: ' + err.message, 'error');
-        } finally {
-            btn.disabled = false;
-            btn.classList.remove('opacity-50', 'cursor-not-allowed');
-            btn.innerHTML = originalContent;
-            if (statusEl) statusEl.classList.add('hidden');
+        if (pollData.status === 'success') {
+          showToast('✓ TBEX Complete', pollData.message, 'success');
+          setTimeout(() => window.location.reload(), 1500);
+          return;
         }
+
+        if (pollData.status === 'error') {
+          showToast('TBEX Error', pollData.message + (pollData.stderr ? '\n' + pollData.stderr.slice(0, 200) : ''), 'error');
+          return;
+        }
+      }
+
+      showToast('Timeout', 'TBEX is taking longer than expected. Check your runs directory.', 'error');
+
+    } catch (err) {
+      showToast('Error', 'Network or server error: ' + err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.classList.remove('opacity-50', 'cursor-not-allowed');
+      btn.innerHTML = originalContent;
+      if (statusEl) statusEl.classList.add('hidden');
     }
+  }
 
-    function showToast(title, msg, type) {
-        const container = document.getElementById('toast-container');
-        const toast = document.createElement('div');
-        const bgColor = type === 'success' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-red-50 border-red-200 text-red-800';
+  function showToast(title, msg, type) {
+    const container = document.getElementById('toast-container');
+    const toast = document.createElement('div');
+    const bgColor = type === 'success' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-red-50 border-red-200 text-red-800';
 
-        toast.className = `${bgColor} border p-4 rounded-xl shadow-lg transition-all duration-300 translate-y-10 opacity-0 min-w-[300px] max-w-md`;
-        toast.innerHTML = `
+    toast.className = `${bgColor} border p-4 rounded-xl shadow-lg transition-all duration-300 translate-y-10 opacity-0 min-w-[300px] max-w-md`;
+    toast.innerHTML = `
             <div class="flex items-start gap-3">
                 <div class="mt-0.5">
                     ${type === 'success'
-                        ? '<svg class="w-5 h-5 text-emerald-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>'
-                        : '<svg class="w-5 h-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>'
-                    }
+        ? '<svg class="w-5 h-5 text-emerald-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>'
+        : '<svg class="w-5 h-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>'
+      }
                 </div>
                 <div>
                     <div class="font-bold text-sm">${title}</div>
@@ -254,16 +299,16 @@
             </div>
         `;
 
-        container.appendChild(toast);
-        requestAnimationFrame(() => {
-            toast.classList.remove('translate-y-10', 'opacity-0');
-        });
+    container.appendChild(toast);
+    requestAnimationFrame(() => {
+      toast.classList.remove('translate-y-10', 'opacity-0');
+    });
 
-        setTimeout(() => {
-            toast.classList.add('opacity-0', 'translate-y-2');
-            setTimeout(() => toast.remove(), 300);
-        }, 8000);
-    }
+    setTimeout(() => {
+      toast.classList.add('opacity-0', 'translate-y-2');
+      setTimeout(() => toast.remove(), 300);
+    }, 8000);
+  }
 </script>
 
 {% endblock %}
