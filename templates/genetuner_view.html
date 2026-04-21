@@ -494,8 +494,23 @@
     loader.classList.add('hidden');
   }
 
+  let lastSpcTime = 0;
+
   async function sendAction(actionStr) {
     if (!sessionId) return;
+
+    if (actionStr === ' ') {
+      // Blur FIRST so the browser can't re-fire a click on the focused button,
+      // THEN check the debounce timestamp. The original code did these in the
+      // wrong order — blur after the debounce check was already too late.
+      if (document.activeElement && document.activeElement.blur) {
+        document.activeElement.blur();
+      }
+      const now = Date.now();
+      if (now - lastSpcTime < 300) return;
+      lastSpcTime = now;
+    }
+
     loader.classList.remove('hidden');
     try {
       const data = new FormData();
@@ -514,7 +529,6 @@
 
       if (result.state && result.state.status !== "closed") {
         renderState(result.state);
-        // Autosave in the background after each action
         triggerAutosave(result.state);
       }
     } catch (e) {
@@ -770,13 +784,15 @@
       let isCursor = (internalPos === cpos);
 
       for (const ex of exons) {
-        if (internalPos >= ex.from && internalPos <= ex.to) {
-          if (ex.index === activeExonIdx) {
+        let mix = ex.from <= ex.to ? ex.from : ex.to;
+        let max = ex.from > ex.to ? ex.from : ex.to;
+        if (internalPos >= mix && internalPos <= max) {
+          if (activeExonIdx !== -1 && ex.index == activeExonIdx) {
             isActiveExon = true;
+            break;
           } else {
             isOtherExon = true;
           }
-          break;
         }
       }
 
@@ -795,13 +811,8 @@
       let borderClass = 'border-b-2 border-transparent';
       let extraClass = '';
 
-      if (isActiveExon) {
-        bgStyle = isColorblindMode
-          ? 'background:#0072B2; box-shadow: 0 0 8px 2px rgba(0,114,178,0.6);'
-          : 'background:#2563eb; box-shadow: 0 0 8px 2px rgba(59,130,246,0.6);';
-        textClass = 'text-white font-bold';
-      } else if (isOtherExon) {
-        if (activeExonIdx === -1 || activeExonIdx === undefined || activeExonIdx === null) {
+      if (isActiveExon || isOtherExon) {
+        if (activeExonIdx === undefined || activeExonIdx === null) {
           bgStyle = isColorblindMode
             ? 'background:#0072B2; box-shadow: 0 0 6px 1px rgba(0,114,178,0.4);'
             : 'background:#2563eb; box-shadow: 0 0 6px 1px rgba(59,130,246,0.4);';
@@ -924,7 +935,7 @@
     seqContainer.innerHTML = html;
 
     // Scroll cursor into view
-    const cursorEl = seqContainer.querySelector('.ring-red-500');
+    const cursorEl = seqContainer.querySelector(`[data-internal="${cpos}"]`);
     if (cursorEl) {
       cursorEl.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
     }
@@ -1000,14 +1011,32 @@
     // Move cursor to drop position
     await sendAction(`ctrlg:${endBio}`);
 
-    // Execute the respective boundary setting action
-    if (activeDragMode === '5prime') {
-      await sendAction('z');
-    } else if (activeDragMode === '3prime') {
-      await sendAction('x');
+    // Execute the respective boundary setting action ONLY if we actually moved.
+    // This prevents a static click (or double-click) from accidentally warping boundaries.
+    if (endInternal !== dragStartInternal) {
+      if (activeDragMode === '5prime') {
+        await sendAction('z');
+      } else if (activeDragMode === '3prime') {
+        await sendAction('x');
+      }
     }
 
     activeDragMode = null;
+  });
+
+  seqContainer.addEventListener('dblclick', async (e) => {
+    const el = e.target.closest('[data-bio]');
+    if (!el) return;
+    const bioPos = el.getAttribute('data-bio');
+    if (!bioPos) return;
+
+    // If we're in exon editing mode, exit it FIRST so the jump 
+    // doesn't accidentally pull the exon boundary with it.
+    if (currentState && currentState.step === 3) {
+      await sendAction(' ');
+    }
+
+    sendAction(`ctrlg:${bioPos}`);
   });
 
   function clearDragHighlight() {
@@ -1048,6 +1077,8 @@
       '>': '>',
       'F2': 'k2',
       'F3': 'k3',
+      'f': 'f',
+      'r': 'r',
     };
 
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {

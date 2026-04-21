@@ -542,7 +542,7 @@ sub export_web_state {
   my $hash = shift;
 
   refreshS($hash, 120, 20);
-  getcexon($hash);
+  getcexon($hash) unless ($hash->{'step'} == 3);
 
 
 
