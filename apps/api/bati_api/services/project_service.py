@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 from dataclasses import dataclass
 
 from ..settings import get_settings
@@ -33,6 +34,7 @@ from .workspace_service import (
     ensure_workspace_structure,
     normalize_path_for_project,
     cleanup_external_mount_symlinks,
+    resolve_path
 )
 
 
@@ -231,3 +233,93 @@ def delete_gt_project(project_name: str) -> None:
     gt_path_global = os.path.join(paths.projects, f"{project_name}.gt")
     if os.path.exists(gt_path_global):
         os.unlink(gt_path_global)
+
+def add_gene_copy(project_name: str, original_gene_name: str) -> str:
+    """
+    Creates a copy of the .tbn and .aa files for a gene.
+    Tracks copy count in {project_name}.json.
+    Returns the name of the new gene.
+    """
+
+    # 1. Load project metadata
+    metadata = get_project_metadata(project_name)
+    workspace_root = metadata.get("workspace_root")
+
+    # 2. Get paths from .gt
+    from .gt_service import read_gt
+    gt = read_gt(project_name)
+
+    tbnpath_rel = gt.get("tbnpath")
+    ppath_rel = gt.get("ppath")
+    aa_ext = gt.get("aa_ext", "aa")
+
+    if not tbnpath_rel or not ppath_rel:
+        raise ValueError("Project .gt file missing tbnpath or ppath")
+
+    # 3. Resolve absolute paths
+    tbn_dir = resolve_path(tbnpath_rel, workspace_root=workspace_root)
+    prots_dir = resolve_path(ppath_rel, workspace_root=workspace_root)
+
+    # 4. Handle duplicates count
+    duplicate_genes = metadata.get("duplicate_genes", {})
+    root_name = None
+
+    # Determine if this gene is an original or a known copy
+    if original_gene_name in duplicate_genes:
+        # It's an original gene already in our tracking
+        root_name = original_gene_name
+    else:
+        # Check if it's a copy of an existing tracked gene
+        for existing_root in duplicate_genes.keys():
+            # A copy name must be {root_name}_{index}
+            if original_gene_name.startswith(f"{existing_root}_"):
+                suffix = original_gene_name[len(existing_root)+1:]
+                if suffix.isdigit():
+                    root_name = existing_root
+                    break
+        
+        if not root_name:
+            # It's a new original gene that wasn't in duplicate_genes yet
+            root_name = original_gene_name
+
+    # Get the last used index for this root name. Defaults to 1 (the original).
+    last_index = duplicate_genes.get(root_name, 1)
+    new_index = last_index + 1
+    
+    new_gene_name = f"{root_name}_{new_index}"
+
+    # 5. Perform file copies
+    src_tbn = os.path.join(tbn_dir, f"{original_gene_name}.tbn")
+    dst_tbn = os.path.join(tbn_dir, f"{new_gene_name}.tbn")
+
+    src_aa = os.path.join(prots_dir, f"{original_gene_name}.{aa_ext}")
+    dst_aa = os.path.join(prots_dir, f"{new_gene_name}.{aa_ext}")
+
+    if not os.path.exists(src_tbn):
+        raise FileNotFoundError(f"Source .tbn not found: {src_tbn}")
+    if not os.path.exists(src_aa):
+        raise FileNotFoundError(f"Source .aa not found: {src_aa}")
+
+    import shutil
+    shutil.copy2(src_tbn, dst_tbn)
+    shutil.copy2(src_aa, dst_aa)
+
+    # 6. Update metadata
+    duplicate_genes[root_name] = new_index
+    metadata["duplicate_genes"] = duplicate_genes
+
+    # Save back to global and local (workspace_root)
+    paths = ensure_workspace_structure()
+    meta_path_global = os.path.join(paths.projects, f"{project_name}.json")
+    with open(meta_path_global, "w", encoding="utf-8") as f:
+        json.dump(metadata, f, indent=2)
+        f.write("\n")
+
+    if workspace_root:
+        meta_path_actual = os.path.join(workspace_root, "projects", f"{project_name}.json")
+        os.makedirs(os.path.dirname(meta_path_actual), exist_ok=True)
+        with open(meta_path_actual, "w", encoding="utf-8") as f:
+            json.dump(metadata, f, indent=2)
+            f.write("\n")
+
+    return new_gene_name

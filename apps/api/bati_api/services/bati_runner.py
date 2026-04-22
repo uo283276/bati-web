@@ -417,6 +417,14 @@ def start_bsniffer_session(
                 f"BSniffer did not reach the interactive prompt for gene '{gene_name}'.\n\n"
                 f"Captured output:\n{session.transcript[-4000:]}"
             ) from e
+            
+        try:
+            # Automatically mark used hits when gene is explicitly loaded
+            process.sendline("7")
+            process.expect(r"Please type option number", timeout=timeout)
+            _append_pexpect_output(session)
+        except Exception:
+            pass
 
         return session_id, session.transcript
 
@@ -447,6 +455,11 @@ def start_bsniffer_session(
         process.sendline(base_name)
         process.expect(r"Please type option number", timeout=timeout)
         _append_pexpect_output(session)
+        
+        # Automatically mark used hits when project is loaded (defaults to first gene)
+        process.sendline("7")
+        process.expect(r"Please type option number", timeout=timeout)
+        _append_pexpect_output(session)
     except pexpect.TIMEOUT as e:
         raise RuntimeError(
             "BSniffer did not reach the interactive prompt.\n\n"
@@ -462,6 +475,34 @@ def get_bsniffer_session(session_id: str) -> BSnifferSession:
     if session is None:
         raise KeyError(f"Unknown BSniffer session: {session_id}")
     return session
+
+def run_mark_used_hits_standalone(project_name: str, gt_filename: str, gene_name: str, timeout_s: Optional[int] = 10) -> None:
+    """
+    Spawns a temporary BSniffer session just to run option '7' (Mark used hits) and exit.
+    This guarantees that the .tbn file is fully updated with any freshly saved XML state
+    without changing the Perl script or disrupting the active interactive session.
+    """
+    from .project_service import get_project_metadata
+    try:
+        project_metadata = get_project_metadata(project_name)
+    except FileNotFoundError:
+        return
+
+    base_name = gt_filename[:-3] if gt_filename.endswith(".gt") else gt_filename
+    cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bsniffer", base_name, gene_name]
+    
+    try:
+        process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout_s)
+        process.expect(r"Please type option number")
+        
+        process.sendline("7")
+        process.expect(r"Please type option number")
+        
+        process.sendline("9") # Quit
+        process.close()
+    except Exception as e:
+        print(f"Failed to automatically mark used hits for {gene_name}: {e}")
+
 
 
 def send_bsniffer_action(session_id: str, action_input: str, *, timeout_s: Optional[int] = None) -> str:

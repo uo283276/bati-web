@@ -199,3 +199,15 @@ def create_project_route(
         logger.info(f"[CREATE-PROJECT] Storing warnings in response: {warning_msg}")
     
     return response
+@router.post("/projects/{project_name}/genes/{gene_name}/copy")
+def add_gene_copy_route(project_name: str, gene_name: str):
+    from ..services.project_service import add_gene_copy
+    from fastapi import HTTPException
+    try:
+        new_name = add_gene_copy(project_name, gene_name)
+        return {"status": "success", "message": f"Created copy: {new_name}", "new_name": new_name}
+    except Exception as e:
+        import traceback
+        import logging
+        logging.getLogger(__name__).error(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=str(e))

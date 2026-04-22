@@ -280,7 +280,6 @@ def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str =
 
     try:
         if action == "accept_combination":
-            send_bsniffer_action(session_id, "7")
             send_bsniffer_action(session_id, "1")
         else:
             send_bsniffer_action(session_id, action_input)
