@@ -32,6 +32,7 @@ def _ensembl_request(url: str) -> dict | list | None:
 def lookup_gene_symbol(species: str, symbol: str) -> str | None:
     """
     Look up a gene symbol and return the gene ID.
+    Tries /lookup/symbol/ first (direct), then /xrefs/symbol/ as fallback.
     
     Args:
         species: Ensembl species name (e.g., "homo_sapiens")
@@ -40,8 +41,15 @@ def lookup_gene_symbol(species: str, symbol: str) -> str | None:
     Returns:
         Gene ID if found, None otherwise
     """
-    url = f"{ENSEMBL_BASE_URL}/xrefs/symbol/{species}/{symbol}?content-type=application/json"
-    results = _ensembl_request(url)
+    # Try direct lookup/symbol first - more reliable
+    url_direct = f"{ENSEMBL_BASE_URL}/lookup/symbol/{species}/{symbol}?content-type=application/json"
+    result = _ensembl_request(url_direct)
+    if result and isinstance(result, dict) and result.get("id"):
+        return result["id"]
+
+    # Fallback: xrefs/symbol
+    url_xref = f"{ENSEMBL_BASE_URL}/xrefs/symbol/{species}/{symbol}?content-type=application/json"
+    results = _ensembl_request(url_xref)
     
     if not results or not isinstance(results, list):
         return None
@@ -52,6 +60,47 @@ def lookup_gene_symbol(species: str, symbol: str) -> str | None:
             return result["id"]
     
     return None
+
+
+def search_gene_suggestions(species: str, symbol: str, max_results: int = 5) -> list[str]:
+    """
+    Search for similar gene symbols when an exact match is not found.
+    Uses Ensembl's homology endpoint to find orthologs of the human gene,
+    which is the typical use case (user looks up a human gene name in another species).
+    
+    Args:
+        species: Ensembl species name (e.g., "danio_rerio")
+        symbol: Gene symbol that wasn't found (e.g., "PRF1")
+        max_results: Maximum number of suggestions to return
+    
+    Returns:
+        List of suggested gene symbols in the target species
+    """
+    suggestions = []
+    # Try to find orthologs from human (common case: user types human gene name)
+    url = f"{ENSEMBL_BASE_URL}/homology/symbol/homo_sapiens/{symbol}?target_species={species}&content-type=application/json"
+    result = _ensembl_request(url)
+    
+    if result and isinstance(result, dict):
+        data = result.get("data", [])
+        if data:
+            homologies = data[0].get("homologies", [])
+            seen_names = set()
+            for h in homologies:
+                target = h.get("target", {})
+                target_id = target.get("id")
+                if target_id and target_id not in seen_names:
+                    seen_names.add(target_id)
+                    # Look up the display name for this gene
+                    name_url = f"{ENSEMBL_BASE_URL}/lookup/id/{target_id}?content-type=application/json"
+                    name_result = _ensembl_request(name_url)
+                    if name_result and isinstance(name_result, dict):
+                        display_name = name_result.get("display_name", target_id)
+                        suggestions.append(display_name)
+                if len(suggestions) >= max_results:
+                    break
+    
+    return suggestions
 
 
 def get_canonical_transcript(gene_id: str) -> tuple[str, str] | None:

@@ -173,6 +173,9 @@ def get_all_bsniffer_genes(project_name: str) -> list[dict[str, Any]]:
             gene_list.append({
                 "name": gene_name,
                 "status": status,
+                "genetuner_completed": bool(state.get("genetuner_completed")),
+                "genetuner_draft": bool(state.get("genetuner_draft")),
+                "genetuner_started": bool(state.get("genetuner_started")),
             })
             
     # Sort alphabetically for easier navigation

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+
+{% block title %}Select Gene - GeneTuner{% endblock %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto py-8">
+    <div class="mb-8">
+        <nav class="flex mb-4" aria-label="Breadcrumb">
+            <ol class="inline-flex items-center space-x-1 md:space-x-3 text-sm text-slate-500">
+                <li><a href="/" class="hover:text-slate-900">Projects</a></li>
+                <li>
+                    <div class="flex items-center">
+                        <svg class="w-4 h-4 mx-1" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd"></path></svg>
+                        <span class="font-medium text-slate-900">{{ project_name }}</span>
+                    </div>
+                </li>
+            </ol>
+        </nav>
+        <h1 class="text-2xl font-bold text-slate-900">Select Gene for GeneTuner</h1>
+        <p class="text-slate-500 mt-2">Multiple genes are ready for exon editing. Please choose one to continue.</p>
+    </div>
+
+    <div class="bg-panel border border-line rounded-2xl shadow-soft overflow-hidden">
+        <div class="divide-y divide-line">
+            {% for gene in genes %}
+            <a href="/projects/{{ gt_filename }}/genetuner/auto?gene={{ gene.name }}" 
+               class="flex items-center justify-between p-6 hover:bg-slate-50 transition-colors group">
+                <div class="flex items-center gap-4">
+                    <div class="w-10 h-10 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-600">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path>
+                        </svg>
+                    </div>
+                    <div>
+                        <div class="font-semibold text-slate-900 group-hover:text-blue-600 transition-colors">{{ gene.name }}</div>
+                        <div class="flex items-center gap-2 mt-1">
+                            {% if gene.has_draft %}
+                            <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-orange-100 text-orange-700 border border-orange-200">
+                                Draft Saved
+                            </span>
+                            {% elif gene.is_started %}
+                            <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-blue-100 text-blue-700 border border-blue-200">
+                                In Progress
+                            </span>
+                            {% else %}
+                            <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-700 border border-emerald-200">
+                                Ready
+                            </span>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+                <div class="text-slate-400 group-hover:text-slate-600 group-hover:translate-x-1 transition-all">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+                    </svg>
+                </div>
+            </a>
+            {% endfor %}
+        </div>
+    </div>
+
+    <div class="mt-8 flex justify-center">
+        <a href="/" class="text-sm font-medium text-slate-400 hover:text-slate-600">
+            &larr; Back to Projects
+        </a>
+    </div>
+</div>
+{% endblock %}

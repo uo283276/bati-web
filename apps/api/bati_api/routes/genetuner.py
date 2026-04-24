@@ -32,6 +32,7 @@ def _project_name_from_gt_filename(gt_filename: str) -> str:
 def genetuner_auto_select(
     request: Request,
     gt_filename: str,
+    gene: str | None = Query(None),
 ):
     project_name = _project_name_from_gt_filename(gt_filename)
     json_path = os.path.join("workspace", "projects", f"{project_name}.state.json")
@@ -42,22 +43,41 @@ def genetuner_auto_select(
             data = json.load(f)
             genes = data.get("genes", {})
 
-            # Priority 1: genes with a draft (user started but didn't complete)
-            for gene_name, info in genes.items():
-                if (
-                    info.get("ready_for_genetuner")
-                    and not info.get("genetuner_completed")
-                    and info.get("genetuner_draft")
-                ):
-                    selected_gene = gene_name
-                    break
+            ready_genes = []
+            for gname, info in genes.items():
+                if info.get("ready_for_genetuner") and not info.get("genetuner_completed"):
+                    ready_genes.append({
+                        "name": gname,
+                        "has_draft": bool(info.get("genetuner_draft")),
+                        "is_started": bool(info.get("genetuner_started"))
+                    })
 
-            # Priority 2: any gene ready but not completed
+            # Priority: If specific gene is requested, use it
+            if gene and any(rg["name"] == gene for rg in ready_genes):
+                selected_gene = gene
+            
+            # Priority 2: genes with a draft
             if not selected_gene:
-                for gene_name, info in genes.items():
-                    if info.get("ready_for_genetuner") and not info.get("genetuner_completed"):
-                        selected_gene = gene_name
+                for rg in ready_genes:
+                    if rg["has_draft"]:
+                        selected_gene = rg["name"]
                         break
+
+            # If still no selection and multiple ready genes, return selection page
+            if not selected_gene and len(ready_genes) > 1:
+                return templates.TemplateResponse(
+                    "genetuner_select.html",
+                    {
+                        "request": request,
+                        "project_name": project_name,
+                        "gt_filename": gt_filename,
+                        "genes": ready_genes,
+                    }
+                )
+
+            # Priority 3: first ready gene
+            if not selected_gene and ready_genes:
+                selected_gene = ready_genes[0]["name"]
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Could not read project JSON: {exc}")
     

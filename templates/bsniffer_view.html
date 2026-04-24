@@ -149,6 +149,15 @@
         </button>
       </form>
 
+      <form id="manualForm" action="/projects/{{ project_name }}.gt/bsniffer/action" method="post" onsubmit="return handleManualEntry(event)">
+        <input type="hidden" name="action" value="enter_manually">
+        <input type="hidden" name="session_id" value="{{ session_id }}">
+        <input type="hidden" name="manual_combination" id="manualCombinationInput">
+        <button type="submit" class="rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-violet-700">
+          Enter manually
+        </button>
+      </form>
+
       </div>
     </div>
 
@@ -185,6 +194,18 @@
 <script>
   function toggleGeneList() {
     document.getElementById('geneDropdown').classList.toggle('hidden');
+  }
+
+  function handleManualEntry(event) {
+    event.preventDefault();
+    const combination = prompt('Enter combination (e.g. 0, 1, 2, 3 or 0 1 2 3):');
+    if (combination === null || combination.trim() === '') return false;
+    const trimmed = combination.trim();
+    const confirmed = confirm(`Do you confirm "${trimmed}" as your desired combination of hits?`);
+    if (!confirmed) return false;
+    document.getElementById('manualCombinationInput').value = trimmed;
+    event.target.submit();
+    return false;
   }
 
   function filterGenes() {

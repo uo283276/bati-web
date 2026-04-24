@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+from typing import Optional
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -254,7 +255,7 @@ def bsniffer_view(request: Request, project_name: str, session_id: str, msg: str
 
 
 @router.post("/projects/{gt_filename}/bsniffer/action")
-def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str = Form(...)):
+def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str = Form(...), manual_combination: Optional[str] = Form(None)):
     project_name = _project_name_from_gt_filename(gt_filename)
 
     try:
@@ -271,6 +272,7 @@ def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str =
         "next_combination": "3",
         "previous_contig": "4",
         "next_contig": "5",
+        "enter_manually": "6",
         "pass_gene": "pass_gene",
     }
 
@@ -281,10 +283,14 @@ def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str =
     try:
         if action == "accept_combination":
             send_bsniffer_action(session_id, "1")
+        elif action == "enter_manually":
+            if not manual_combination:
+                raise HTTPException(status_code=400, detail="manual_combination is required for enter_manually action")
+            send_bsniffer_action(session_id, "6", manual_combination=manual_combination)
         else:
             send_bsniffer_action(session_id, action_input)
 
-        if action == "accept_combination":
+        if action in ("accept_combination", "enter_manually"):
             if not isinstance(gene_name_before, str) or not gene_name_before:
                 raise HTTPException(status_code=500, detail="Could not determine accepted gene before BSniffer action")
 
@@ -292,6 +298,12 @@ def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str =
             raw_score = state_before["raw_score"]
             contig_tbn = state_before["contig"]
             combination_hits = state_before["combination_hits"]
+
+            # For enter_manually, parse the combination_hits from the raw string
+            if action == "enter_manually" and manual_combination:
+                import re
+                parsed = [int(x) for x in re.split(r'\D+', manual_combination.strip()) if x.isdigit()]
+                combination_hits = parsed if parsed else combination_hits
 
             record_bsniffer_acceptance(
                 project_name,

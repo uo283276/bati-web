@@ -112,9 +112,47 @@
           {% if p.genes %}
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
             {% for gene in p.genes %}
+            {% if gene.genetuner_completed %}
+            <div class="px-2 py-1.5 rounded-lg text-[10px] font-medium border flex items-center justify-between bg-blue-50 border-blue-200 text-blue-700 cursor-default" title="GeneTuner Complete">
+              <span class="truncate pr-1 uppercase" title="{{ gene.name }}">{{ gene.name }}</span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" onclick="event.stopPropagation(); addGeneCopy('{{ p.name }}', '{{ gene.name }}')"
+                  class="p-1 hover:bg-black/5 rounded-md transition-all active:scale-95" title="Add copy">
+                  <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4" />
+                  </svg>
+                </button>
+                <div class="relative" title="Complete">
+                    <svg class="w-4 h-4 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 12l2 2 4-4" />
+                    </svg>
+                </div>
+              </div>
+            </div>
+            {% elif gene.status == 'accepted' %}
+            <a href="/projects/{{ p.filename }}/genetuner/auto?gene={{ gene.name }}"
+              class="px-2 py-1.5 rounded-lg text-[10px] font-medium border flex items-center justify-between bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100 hover:border-emerald-300 transition-colors shadow-sm active:scale-[0.98] relative group">
+              <span class="truncate pr-1 uppercase" title="{{ gene.name }}">{{ gene.name }}</span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button"
+                  onclick="event.preventDefault(); event.stopPropagation(); addGeneCopy('{{ p.name }}', '{{ gene.name }}')"
+                  class="p-1 hover:bg-black/5 rounded-md transition-all active:scale-95" title="Add copy">
+                  <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4" />
+                  </svg>
+                </button>
+                {% if gene.genetuner_draft %}
+                <div class="w-2 h-2 rounded-full bg-orange-400 animate-pulse" title="In Progress"></div>
+                {% else %}
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                </svg>
+                {% endif %}
+              </div>
+            </a>
+            {% else %}
             <div class="px-2 py-1.5 rounded-lg text-[10px] font-medium border flex items-center justify-between
-                        {% if gene.status == 'accepted' %} bg-emerald-50 border-emerald-200 text-emerald-700
-                        {% elif gene.status == 'skipped' %} bg-red-50 border-red-200 text-red-700
+                        {% if gene.status == 'skipped' %} bg-red-50 border-red-200 text-red-700
                         {% elif gene.status == 'no_hits' %} bg-amber-50 border-amber-200 text-amber-700
                         {% else %} bg-slate-50 border-slate-200 text-slate-600 {% endif %}">
               <span class="truncate pr-1 uppercase" title="{{ gene.name }}">{{ gene.name }}</span>
@@ -125,11 +163,7 @@
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4" />
                   </svg>
                 </button>
-                {% if gene.status == 'accepted' %}
-                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-                </svg>
-                {% elif gene.status == 'skipped' %}
+                {% if gene.status == 'skipped' %}
                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
                 </svg>
@@ -146,6 +180,7 @@
                 {% endif %}
               </div>
             </div>
+            {% endif %}
             {% endfor %}
           </div>
           {% else %}
@@ -202,7 +237,8 @@
     const params = new URLSearchParams(window.location.search);
     const msg = params.get('msg');
     if (msg) {
-      showToast('Notice', msg, 'success');
+      const isWarning = msg.toLowerCase().includes('not found') || msg.toLowerCase().includes('did you mean') || msg.toLowerCase().includes('failed');
+      showToast(isWarning ? 'Download Warning' : 'Notice', msg, isWarning ? 'error' : 'success');
       window.history.replaceState({}, document.title, window.location.pathname);
     }
   });

@@ -505,7 +505,7 @@ def run_mark_used_hits_standalone(project_name: str, gt_filename: str, gene_name
 
 
 
-def send_bsniffer_action(session_id: str, action_input: str, *, timeout_s: Optional[int] = None) -> str:
+def send_bsniffer_action(session_id: str, action_input: str, *, timeout_s: Optional[int] = None, manual_combination: Optional[str] = None) -> str:
     settings = get_settings()
     timeout = timeout_s or max(settings.default_run_timeout_s, 20)
 
@@ -537,7 +537,32 @@ def send_bsniffer_action(session_id: str, action_input: str, *, timeout_s: Optio
             process.sendline("7")
             process.expect(r"Please type option number", timeout=timeout)
             _append_pexpect_output(session)
-            
+
+        elif action_input == "6":
+            if not manual_combination:
+                raise ValueError("manual_combination string is required for action_input '6'")
+            process.sendline("6")
+            process.expect(r"Enter combination", timeout=timeout)
+            _append_pexpect_output(session)
+            process.sendline(manual_combination)
+            idx = process.expect(
+                [
+                    r"Next sequence\?\s*\[y/n\]",
+                    r"Next sequence\?\s*\(y/n\)",
+                    r"Please type option number",
+                ],
+                timeout=timeout,
+            )
+            _append_pexpect_output(session)
+            if idx in (0, 1):
+                process.sendline("y")
+                try:
+                    process.expect(r"Please type option number", timeout=timeout)
+                    _append_pexpect_output(session)
+                except pexpect.EOF:
+                    _append_pexpect_output(session)
+                    return session.transcript
+
         elif action_input == "1":
             process.sendline("1")
 

@@ -15,7 +15,9 @@ router = APIRouter()
 @router.get("/projects/new", response_class=HTMLResponse)
 def new_project_form(request: Request):
     ensure_workspace_structure()
-    return templates.TemplateResponse("new_project.html", {"request": request})
+    # Pass any query params as prefill values (used when redirected back after an error)
+    prefill = dict(request.query_params)
+    return templates.TemplateResponse("new_project.html", {"request": request, "prefill": prefill})
 
 
 @router.post("/projects/new")
@@ -58,7 +60,7 @@ def create_project_route(
     # Handle Ensembl mode: download sequences before creating project
     warnings = []
     if sequence_mode == "ensembl":
-        from ..services.ensembl_service import lookup_gene_symbol, get_canonical_transcript, download_protein_sequence, download_nucleotide_sequence
+        from ..services.ensembl_service import lookup_gene_symbol, get_canonical_transcript, download_protein_sequence, download_nucleotide_sequence, search_gene_suggestions
         
         if not ensembl_species or not ensembl_genes or not ensembl_prots_path:
             raise HTTPException(status_code=400, detail="Ensembl mode requires species, gene list, and output path")
@@ -109,9 +111,16 @@ def create_project_route(
                     # Look up gene ID
                     gene_id = lookup_gene_symbol(current_species, gene_symbol)
                     if not gene_id:
-                        gene_result["message"] = f"Gene symbol '{gene_symbol}' not found in {current_species}"
-                        warnings.append(gene_result["message"])
-                        logger.warning(f"[CREATE-PROJECT] {gene_result['message']}")
+                        # Try to find suggestions (orthologs from human)
+                        suggestions = search_gene_suggestions(current_species, gene_symbol)
+                        if suggestions:
+                            suggestion_str = ", ".join(suggestions)
+                            msg = f"'{gene_symbol}' not found in {current_species}. Did you mean: {suggestion_str}?"
+                        else:
+                            msg = f"Gene symbol '{gene_symbol}' not found in {current_species}"
+                        gene_result["message"] = msg
+                        warnings.append(msg)
+                        logger.warning(f"[CREATE-PROJECT] {msg}")
                         download_results[prefixed_gene] = gene_result
                         continue
                     
@@ -168,7 +177,28 @@ def create_project_route(
         nucs_path = ensembl_nucs_path
         
         logger.info(f"[CREATE-PROJECT] Download complete. Warnings: {len(warnings)}")
-    
+        
+        # If any gene failed, abort project creation and redirect back with error
+        if warnings:
+            import urllib.parse
+            error_msg = " | ".join(warnings)
+            params = urllib.parse.urlencode({
+                "error": error_msg,
+                "sequence_mode": sequence_mode,
+                "project_name": project_name,
+                "workspace_root": workspace_root,
+                "results_path": results_path,
+                "tbn_path": tbn_path,
+                "aa_ext": aa_ext,
+                "nt_ext": nt_ext,
+                "dbpath": dbpath,
+                "ensembl_species": ensembl_species,
+                "ensembl_genes": ensembl_genes,
+                "ensembl_prots_path": ensembl_prots_path,
+                "ensembl_nucs_path": ensembl_nucs_path,
+            })
+            return RedirectResponse(url=f"/projects/new?{params}", status_code=HTTP_303_SEE_OTHER)
+
     try:
         create_gt_project(
             ProjectCreateInput(
@@ -191,14 +221,8 @@ def create_project_route(
         logger.error(f"[CREATE-PROJECT] FileExistsError: {e}")
         raise HTTPException(status_code=400, detail=str(e))
 
-    # Prepare response with warnings if any
-    response = RedirectResponse(url="/", status_code=HTTP_303_SEE_OTHER)
-    if warnings:
-        # Store warnings in session for display (simple approach)
-        warning_msg = "; ".join(warnings[:3])  # Limit to first 3 warnings
-        logger.info(f"[CREATE-PROJECT] Storing warnings in response: {warning_msg}")
-    
-    return response
+    return RedirectResponse(url="/", status_code=HTTP_303_SEE_OTHER)
+
 @router.post("/projects/{project_name}/genes/{gene_name}/copy")
 def add_gene_copy_route(project_name: str, gene_name: str):
     from ..services.project_service import add_gene_copy
