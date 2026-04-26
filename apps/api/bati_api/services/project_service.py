@@ -26,10 +26,8 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 from dataclasses import dataclass
 
-from ..settings import get_settings
 from .workspace_service import (
     ensure_workspace_structure,
     normalize_path_for_project,
@@ -53,6 +51,8 @@ class ProjectCreateInput:
 
 def validate_project_name(name: str) -> str:
     name = name.strip()
+    if name.endswith(".gt"):
+        name = name[:-3]
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name):
         raise ValueError("Invalid project name. Use letters, numbers, _, ., - (max 64).")
     return name
@@ -68,26 +68,50 @@ def validate_workspace_root(workspace_root: str) -> str:
 
 def list_gt_projects() -> list[str]:
     """
-    List projects in the global WORKSPACE_DIR.
-    
-    Note: With per-project workspace roots, this lists projects only in the default
-    workspace. For listing projects across all workspace roots, use get_project_metadata()
-    to check the project's stored workspace_root.
+    List known projects as `.gt` filenames.
+
+    The default workspace's `projects/` directory acts as the discovery index:
+    legacy projects may have a real `.gt` there, while newer per-workspace
+    projects have a metadata JSON pointing at their selected workspace root.
     """
     paths = ensure_workspace_structure()
-    return sorted([f for f in os.listdir(paths.projects) if f.endswith(".gt")])
+    project_names: set[str] = set()
+
+    for filename in os.listdir(paths.projects):
+        if filename.endswith(".gt"):
+            project_names.add(filename[:-3])
+        elif filename.endswith(".json") and not filename.endswith(".state.json"):
+            # Newer projects may only have metadata in the discovery workspace;
+            # the real `.gt` can live under the user's selected workspace root.
+            project_names.add(filename[:-5])
+
+    return [f"{name}.gt" for name in sorted(project_names)]
 
 
 def get_project_gt_path(project_name: str) -> str:
-    """Get path to project .gt file in the global WORKSPACE_DIR."""
+    """Return the real `.gt` path for a project, honoring per-project roots."""
+    name = validate_project_name(project_name)
+
+    try:
+        metadata = get_project_metadata(name)
+    except (FileNotFoundError, json.JSONDecodeError):
+        metadata = {}
+
+    workspace_root = metadata.get("workspace_root")
+    if isinstance(workspace_root, str) and workspace_root:
+        # Prefer the configured workspace root even if the file is missing so
+        # downstream errors point at the path the user actually selected.
+        return os.path.join(os.path.abspath(workspace_root), "projects", f"{name}.gt")
+
     paths = ensure_workspace_structure()
-    return os.path.join(paths.projects, f"{project_name}.gt")
+    return os.path.join(paths.projects, f"{name}.gt")
 
 
 def get_project_metadata_path(project_name: str) -> str:
-    """Get path to project metadata .json file in the global WORKSPACE_DIR."""
+    """Get path to project metadata `.json` file in the discovery workspace."""
+    name = validate_project_name(project_name)
     paths = ensure_workspace_structure()
-    return os.path.join(paths.projects, f"{project_name}.json")
+    return os.path.join(paths.projects, f"{name}.json")
 
 
 def get_project_metadata(project_name: str) -> dict:
@@ -120,6 +144,9 @@ def create_gt_project(data: ProjectCreateInput) -> dict:
     gt_path_global = os.path.join(paths.projects, f"{name}.gt")
     if os.path.exists(gt_path_global):
         raise FileExistsError(f"Project {name} already exists in global workspace.")
+    meta_path_global = os.path.join(paths.projects, f"{name}.json")
+    if os.path.exists(meta_path_global):
+        raise FileExistsError(f"Project {name} already exists in project index.")
     
     # Compute actual .gt path location (in user's workspace_root)
     gt_path_actual = os.path.join(workspace_root, "projects", f"{name}.gt")
@@ -179,7 +206,6 @@ def create_gt_project(data: ProjectCreateInput) -> dict:
     }
     
     # Save to global workspace for project discovery
-    meta_path_global = os.path.join(paths.projects, f"{name}.json")
     with open(meta_path_global, "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
         f.write("\n")
@@ -202,6 +228,7 @@ def delete_gt_project(project_name: str) -> None:
     """
     Delete a project and clean up its resources.
     """
+    project_name = validate_project_name(project_name)
     # Load metadata to find workspace_root
     try:
         metadata = get_project_metadata(project_name)

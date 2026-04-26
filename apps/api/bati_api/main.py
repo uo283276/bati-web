@@ -11,6 +11,7 @@ It keeps application startup separate from business logic and service modules.
 """
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from .routes import (
     home_router,
     projects_router,
@@ -23,6 +24,10 @@ from .routes import (
 from .routes.local_fs import router as local_fs_router
 
 app = FastAPI(title="BATI Web MVP")
+
+# Browser behavior lives in plain JS files under ./scripts so templates stay
+# focused on markup and server-rendered data.
+app.mount("/scripts", StaticFiles(directory="scripts"), name="scripts")
 
 app.include_router(home_router)
 app.include_router(projects_router)
@@ -45,7 +50,6 @@ def startup_cleanup() -> None:
     # that persists across uvicorn reloads. Removing it causes unnecessary
     # cold-start delays on every file change during development.
     pass
-
 
 
 

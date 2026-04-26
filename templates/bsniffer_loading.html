@@ -43,10 +43,6 @@
   </div>
 </div>
 
-<script>
-  setTimeout(() => {
-    window.location.href = "/projects/{{ project_name }}/bsniffer/view?session_id={{ session_id }}";
-  }, 2000);
-</script>
+<script src="{{ url_for('scripts', path='bsniffer_loading.js') }}" defer data-redirect-url="/projects/{{ project_name }}/bsniffer/view?session_id={{ session_id }}"></script>
 
 {% endblock %}

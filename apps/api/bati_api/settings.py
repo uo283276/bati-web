@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parents[3]
+DEFAULT_WORKSPACE_DIR = BASE_DIR / "workspace"
 
 @dataclass(frozen=True)
 class Settings:
@@ -38,7 +39,7 @@ class Settings:
 
 
 def get_settings() -> Settings:
-    workspace_dir = os.path.abspath(os.getenv("WORKSPACE_DIR", "workspace"))
+    workspace_dir = os.path.abspath(os.getenv("WORKSPACE_DIR", str(DEFAULT_WORKSPACE_DIR)))
     bati_image = os.getenv("BATI_IMAGE", "mohingudino/bati:multiv1")
     docker_platform = os.getenv("DOCKER_PLATFORM", "")
     default_run_timeout_s = int(os.getenv("DEFAULT_RUN_TIMEOUT_S", "300"))

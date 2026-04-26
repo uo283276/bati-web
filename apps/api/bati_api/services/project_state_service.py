@@ -6,7 +6,7 @@ import time
 from typing import Any
 
 from .gt_service import read_gt
-from .project_service import get_project_metadata
+from .project_service import get_project_metadata, validate_project_name
 from .workspace_service import get_workspace_paths, resolve_path
 
 
@@ -14,9 +14,10 @@ from .workspace_service import get_workspace_paths, resolve_path
 # Internal helpers
 # -----------------------------
 
-def _get_project_json_path(project_name: str) -> str:
+def get_project_state_path(project_name: str) -> str:
+    """Return the workflow-state JSON path for a project."""
     # Keep workflow state separate from project metadata.
-    base_name = project_name[:-3] if project_name.endswith(".gt") else project_name
+    base_name = validate_project_name(project_name)
     projects_dir = get_workspace_paths().projects
     return os.path.join(projects_dir, f"{base_name}.state.json")
 
@@ -38,7 +39,7 @@ def _ensure_project_state(project_name: str) -> dict[str, Any]:
     """
     Ensure the JSON exists. If not, create a minimal structure.
     """
-    path = _get_project_json_path(project_name)
+    path = get_project_state_path(project_name)
 
     if not os.path.exists(path):
         data = {
@@ -52,7 +53,7 @@ def _ensure_project_state(project_name: str) -> dict[str, Any]:
 
 
 def _read_project_state(project_name: str) -> dict[str, Any]:
-    path = _get_project_json_path(project_name)
+    path = get_project_state_path(project_name)
 
     if not os.path.exists(path):
         return _ensure_project_state(project_name)
@@ -62,7 +63,8 @@ def _read_project_state(project_name: str) -> dict[str, Any]:
 
 
 def _write_project_state(project_name: str, data: dict[str, Any]) -> None:
-    path = _get_project_json_path(project_name)
+    path = get_project_state_path(project_name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
 
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
@@ -74,6 +76,25 @@ def _write_project_state(project_name: str, data: dict[str, Any]) -> None:
 
 def get_project_state(project_name: str) -> dict[str, Any]:
     return _read_project_state(project_name)
+
+
+def mark_genetuner_started(project_name: str, gene_name: str) -> None:
+    """Record that GeneTuner has been opened for a gene."""
+    data = _ensure_project_state(project_name)
+    gene = data.setdefault("genes", {}).get(gene_name)
+    if isinstance(gene, dict):
+        gene["genetuner_started"] = True
+        _write_project_state(project_name, data)
+
+
+def mark_genetuner_completed(project_name: str, gene_name: str) -> None:
+    """Record GeneTuner completion and remove any autosaved draft."""
+    data = _ensure_project_state(project_name)
+    gene = data.setdefault("genes", {}).get(gene_name)
+    if isinstance(gene, dict):
+        gene["genetuner_completed"] = True
+        gene.pop("genetuner_draft", None)
+        _write_project_state(project_name, data)
 
 
 def record_bsniffer_acceptance(

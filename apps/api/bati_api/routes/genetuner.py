@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 
 from fastapi import APIRouter, HTTPException, Query, Request, Form
 from fastapi.responses import JSONResponse, HTMLResponse
@@ -14,8 +13,10 @@ from ..services.bati_runner import (
 )
 from ..services.project_service import get_project_metadata
 from ..services.project_state_service import (
+    get_project_state,
     save_genetuner_draft,
-    clear_genetuner_draft,
+    mark_genetuner_started,
+    mark_genetuner_completed,
 )
 
 router = APIRouter()
@@ -35,49 +36,46 @@ def genetuner_auto_select(
     gene: str | None = Query(None),
 ):
     project_name = _project_name_from_gt_filename(gt_filename)
-    json_path = os.path.join("workspace", "projects", f"{project_name}.state.json")
 
     selected_gene = None
     try:
-        with open(json_path, "r") as f:
-            data = json.load(f)
-            genes = data.get("genes", {})
+        data = get_project_state(project_name)
+        genes = data.get("genes", {})
 
-            ready_genes = []
-            for gname, info in genes.items():
-                if info.get("ready_for_genetuner") and not info.get("genetuner_completed"):
-                    ready_genes.append({
-                        "name": gname,
-                        "has_draft": bool(info.get("genetuner_draft")),
-                        "is_started": bool(info.get("genetuner_started"))
-                    })
+        ready_genes = []
+        for gname, info in genes.items():
+            if not isinstance(info, dict):
+                continue
+            if info.get("ready_for_genetuner") and not info.get("genetuner_completed"):
+                ready_genes.append({
+                    "name": gname,
+                    "has_draft": bool(info.get("genetuner_draft")),
+                    "is_started": bool(info.get("genetuner_started"))
+                })
 
-            # Priority: If specific gene is requested, use it
-            if gene and any(rg["name"] == gene for rg in ready_genes):
-                selected_gene = gene
-            
-            # Priority 2: genes with a draft
-            if not selected_gene:
-                for rg in ready_genes:
-                    if rg["has_draft"]:
-                        selected_gene = rg["name"]
-                        break
+        # Priority: requested gene, draft, then first ready gene.
+        if gene and any(rg["name"] == gene for rg in ready_genes):
+            selected_gene = gene
 
-            # If still no selection and multiple ready genes, return selection page
-            if not selected_gene and len(ready_genes) > 1:
-                return templates.TemplateResponse(
-                    "genetuner_select.html",
-                    {
-                        "request": request,
-                        "project_name": project_name,
-                        "gt_filename": gt_filename,
-                        "genes": ready_genes,
-                    }
-                )
+        if not selected_gene:
+            for rg in ready_genes:
+                if rg["has_draft"]:
+                    selected_gene = rg["name"]
+                    break
 
-            # Priority 3: first ready gene
-            if not selected_gene and ready_genes:
-                selected_gene = ready_genes[0]["name"]
+        if not selected_gene and len(ready_genes) > 1:
+            return templates.TemplateResponse(
+                "genetuner_select.html",
+                {
+                    "request": request,
+                    "project_name": project_name,
+                    "gt_filename": gt_filename,
+                    "genes": ready_genes,
+                }
+            )
+
+        if not selected_gene and ready_genes:
+            selected_gene = ready_genes[0]["name"]
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Could not read project JSON: {exc}")
     
@@ -117,17 +115,7 @@ def genetuner_start(
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"GeneTuner execution error: {exc}") from exc
 
-    # Mark gene as started in the project JSON
-    json_path = os.path.join("workspace", "projects", f"{project_name}.state.json")
-    try:
-        with open(json_path, "r") as f:
-            data = json.load(f)
-        if "genes" in data and gene in data["genes"]:
-            data["genes"][gene]["genetuner_started"] = True
-        with open(json_path, "w") as f:
-            json.dump(data, f, indent=2)
-    except Exception:
-        pass
+    mark_genetuner_started(project_name, gene)
 
     return JSONResponse(content={"session_id": session_id, "state": json.loads(initial_json)})
 
@@ -189,18 +177,7 @@ def genetuner_close(
     stop_genetuner_session(session_id)
 
     if gene:
-        json_path = os.path.join("workspace", "projects", f"{project_name}.state.json")
-        try:
-            with open(json_path, "r") as f:
-                data = json.load(f)
-            if "genes" in data and gene in data["genes"]:
-                if completed.lower() == "true":
-                    data["genes"][gene]["genetuner_completed"] = True
-                    data["genes"][gene].pop("genetuner_draft", None)
-                # If not completed, the draft stays as-is (already autosaved)
-            with open(json_path, "w") as f:
-                json.dump(data, f, indent=2)
-        except Exception:
-            pass
+        if completed.lower() == "true":
+            mark_genetuner_completed(project_name, gene)
 
     return JSONResponse(content={"status": "closed"})

@@ -1,0 +1,360 @@
+    let activeInputId = null;
+    let allowFiles = false;
+    let currentPath = "";
+    let parentPath = null;
+
+    function validateProjectForm() {
+        const workspaceRoot = document.getElementById('input-workspace').value.trim();
+        const mode = document.querySelector('input[name="sequence_mode"]:checked').value;
+
+        if (!workspaceRoot) {
+            alert('Workspace root is required.');
+            return false;
+        }
+
+        if (!workspaceRoot.startsWith('/')) {
+            alert('Workspace root must be an absolute path.');
+            return false;
+        }
+
+        if (mode === 'upload') {
+            // Upload mode: prots_path is required
+            const protsPath = document.getElementById('input-prots').value.trim();
+            if (!protsPath) {
+                alert('Please specify the path to protein sequences.');
+                return false;
+            }
+        } else if (mode === 'ensembl') {
+            // Ensembl mode: species and gene list are required
+            const species = document.getElementById('input-species').value.trim();
+            const geneList = document.getElementById('input-gene-list').value.trim();
+            const protsPath = document.getElementById('input-prots-ensembl').value.trim();
+            
+            if (!species) {
+                alert('Please specify the Ensembl species.');
+                return false;
+            }
+            
+            if (!geneList) {
+                alert('Please provide a list of genes to download.');
+                return false;
+            }
+            
+            if (!protsPath) {
+                alert('Please specify the output folder for protein sequences.');
+                return false;
+            }
+        }
+
+        return true;
+    }
+    
+    function openFileBrowser(inputId, _allowFiles) {
+        activeInputId = inputId;
+        allowFiles = _allowFiles;
+        document.getElementById('file-modal-title').textContent = allowFiles ? 'Select File or Folder' : 'Select Folder';
+        document.getElementById('file-modal').classList.remove('hidden');
+        loadPath("");
+    }
+    
+    function closeFileBrowser() {
+        document.getElementById('file-modal').classList.add('hidden');
+    }
+    
+    function toggleContentMode(mode) {
+        const uploadDiv = document.getElementById('content-upload');
+        const ensemblDiv = document.getElementById('content-ensembl');
+        
+        if (mode === 'upload') {
+            uploadDiv.classList.remove('hidden');
+            ensemblDiv.classList.add('hidden');
+        } else {
+            uploadDiv.classList.add('hidden');
+            ensemblDiv.classList.remove('hidden');
+        }
+    }
+
+    // Auto-activate the correct tab panel on page load (needed when prefilling from error redirect)
+    window.addEventListener('DOMContentLoaded', () => {
+        const checked = document.querySelector('input[name="sequence_mode"]:checked');
+        if (checked) toggleContentMode(checked.value);
+    });
+    
+    function goUp() {
+        if (parentPath) {
+            loadPath(parentPath);
+        }
+    }
+    
+    function confirmSelection() {
+        if (activeInputId && (currentPath !== undefined && currentPath !== null)) {
+            document.getElementById(activeInputId).value = currentPath;
+            closeFileBrowser();
+        }
+    }
+    
+    async function loadPath(path) {
+        const listContainer = document.getElementById('file-list-container');
+        listContainer.innerHTML = '<div class="p-4 text-center text-slate-400 text-sm">Loading...</div>';
+        
+        try {
+            const res = await fetch(`/api/fs/list?path=${encodeURIComponent(path)}`);
+            if (!res.ok) throw new Error('Failed to load directory');
+            const data = await res.json();
+
+            // Internal navigation uses absolute path
+            parentPath = data.parent_path;
+            // Always store the absolute path in form inputs.
+            currentPath = data.current_path;
+            
+            // Show the absolute path to the user
+            const displayPath = data.current_path;
+            document.getElementById('current-path-display').textContent = displayPath || (window.location.hostname === 'localhost' ? '(empty)' : '/');
+            document.getElementById('btn-up').disabled = !parentPath;
+            
+            listContainer.innerHTML = '';
+            
+            if (data.items.length === 0) {
+                listContainer.innerHTML = '<div class="p-4 text-center text-slate-400 text-sm italic">Empty Directory</div>';
+                return;
+            }
+
+            // Build each row with DOM APIs so arbitrary filenames are displayed
+            // as text, not interpreted as markup.
+            data.items.forEach(item => {
+                // If we don't allow files, only show directories
+                if (!allowFiles && !item.is_dir) return;
+                
+                const el = document.createElement('div');
+                el.className = "flex items-center gap-3 p-2 hover:bg-slate-50 rounded cursor-pointer group";
+                
+                // Icon
+                let stroke = item.is_dir ? 'stroke-amber-400 fill-amber-100' : 'stroke-slate-400';
+                let iconPath = item.is_dir 
+                    ? '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/>'
+                    : '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>';
+                
+                el.innerHTML = `<svg class="w-5 h-5 ${stroke}" fill="none" viewBox="0 0 24 24">${iconPath}</svg>`;
+                const nameEl = document.createElement('span');
+                nameEl.className = 'text-sm font-medium text-slate-700 flex-1 truncate select-none';
+                nameEl.textContent = item.name;
+                el.appendChild(nameEl);
+                if (item.is_dir) {
+                    const enterEl = document.createElement('span');
+                    enterEl.className = 'text-xs text-blue-500 opacity-0 group-hover:opacity-100 transition-opacity';
+                    enterEl.textContent = 'Enter ->';
+                    el.appendChild(enterEl);
+                }
+                
+                el.onclick = () => {
+                    // Temporarily select visually
+                    Array.from(listContainer.children).forEach(c => c.classList.remove('bg-blue-50', 'ring-1', 'ring-blue-200'));
+                    el.classList.add('bg-blue-50', 'ring-1', 'ring-blue-200');
+                    currentPath = item.path;
+                    document.getElementById('current-path-display').textContent = currentPath;
+                };
+                
+                if (item.is_dir) {
+                    el.ondblclick = () => {
+                        loadPath(item.path);
+                    };
+                }
+                
+                listContainer.appendChild(el);
+            });
+            
+        } catch (err) {
+            console.error('[FileBrowser] Error:', err);
+            listContainer.innerHTML = `<div class="p-4 text-center text-red-500 text-sm">Error: ${err.message}</div>`;
+        }
+    }
+
+    // --- Species Autocomplete logic ---
+    const speciesSearchInput = document.getElementById('species-search');
+    const speciesResultsDiv = document.getElementById('species-autocomplete-results');
+    const speciesInput = document.getElementById('input-species');
+    
+    let allSpecies = null;
+    let speciesToTaxid = {};
+    let fetchingSpecies = false;
+
+    async function ensureSpeciesData() {
+        if (allSpecies || fetchingSpecies) return;
+        fetchingSpecies = true;
+        try {
+            const res = await fetch('https://rest.ensembl.org/info/species?content-type=application/json');
+            if (res.ok) {
+                const data = await res.json();
+                allSpecies = data.species;
+                allSpecies.forEach(s => {
+                    if (s.name && s.taxon_id) {
+                        speciesToTaxid[s.name.toLowerCase()] = s.taxon_id;
+                    }
+                });
+            }
+        } catch (err) {
+            console.error('Error fetching species:', err);
+        }
+        fetchingSpecies = false;
+    }
+
+    if (speciesSearchInput) {
+        speciesSearchInput.addEventListener('input', async (e) => {
+            const query = e.target.value.trim().toLowerCase();
+            if (query.length < 2) {
+                speciesResultsDiv.classList.add('hidden');
+                return;
+            }
+
+            // Fetch lazily once
+            if (!allSpecies) {
+                speciesResultsDiv.innerHTML = '<div class="px-3 py-2 text-sm text-slate-500 text-center">Loading Ensembl species...</div>';
+                speciesResultsDiv.classList.remove('hidden');
+                await ensureSpeciesData();
+            }
+
+            if (!allSpecies) return; // Still loading or failed
+
+            const matches = allSpecies.filter(s => 
+                (s.name && s.name.toLowerCase().includes(query)) || 
+                (s.display_name && s.display_name.toLowerCase().includes(query)) ||
+                (s.common_name && s.common_name.toLowerCase().includes(query))
+            ).slice(0, 10);
+
+            if (matches.length > 0) {
+                speciesResultsDiv.innerHTML = matches.map(s => `
+                    <div class="px-3 py-2 cursor-pointer hover:bg-slate-50 border-b border-slate-100 last:border-0 species-item" data-name="${s.name}">
+                        <div class="font-medium text-slate-800">${s.name}</div>
+                        <div class="text-xs text-slate-500 truncate mt-0.5">${s.display_name || s.common_name || ''}</div>
+                    </div>
+                `).join('');
+                speciesResultsDiv.classList.remove('hidden');
+
+                // Add click listeners
+                document.querySelectorAll('.species-item').forEach(item => {
+                    item.addEventListener('click', () => {
+                        const name = item.getAttribute('data-name');
+                        let currentText = speciesInput.value.trim();
+                        
+                        if (currentText.length > 0) {
+                            if (!currentText.endsWith(',')) {
+                                currentText += ', ';
+                            } else {
+                                currentText += ' ';
+                            }
+                        }
+                        currentText += name;
+                        speciesInput.value = currentText;
+                        
+                        speciesSearchInput.value = '';
+                        speciesResultsDiv.classList.add('hidden');
+                        speciesInput.focus();
+                    });
+                });
+            } else {
+                speciesResultsDiv.innerHTML = '<div class="px-3 py-2 text-sm text-slate-500 text-center">No matching species found</div>';
+                speciesResultsDiv.classList.remove('hidden');
+            }
+        });
+
+        // Hide dropdown when clicking outside
+        document.addEventListener('click', (e) => {
+            if (speciesSearchInput && !speciesSearchInput.contains(e.target) && !speciesResultsDiv.contains(e.target)) {
+                speciesResultsDiv.classList.add('hidden');
+            }
+        });
+    }
+
+    // --- Gene Autocomplete logic ---
+    const geneSearchInput = document.getElementById('gene-search');
+    const geneResultsDiv = document.getElementById('gene-autocomplete-results');
+    const geneTextarea = document.getElementById('input-gene-list');
+    let debounceTimeout = null;
+
+    if (geneSearchInput) {
+        geneSearchInput.addEventListener('input', (e) => {
+            const query = e.target.value.trim();
+            if (query.length < 2) {
+                geneResultsDiv.classList.add('hidden');
+                return;
+            }
+
+            clearTimeout(debounceTimeout);
+            debounceTimeout = setTimeout(async () => {
+                try {
+                    await ensureSpeciesData();
+                    const speciesValue = document.getElementById('input-species').value.trim();
+                    let url = `https://mygene.info/v3/query?q=${encodeURIComponent(query)}*&fetch_all=false&fields=symbol,name&size=10`;
+                    
+                    if (speciesValue) {
+                        const taxids = speciesValue.split(',')
+                            .map(s => s.trim().toLowerCase())
+                            .map(s => speciesToTaxid[s])
+                            .filter(t => t);
+                        
+                        if (taxids.length > 0) {
+                            url += `&species=${encodeURIComponent(taxids.join(','))}`;
+                        } else {
+                            // Fallback if no taxids found yet (could be scientific names but MyGeneInfo is picky)
+                            url += `&species=${encodeURIComponent(speciesValue)}`;
+                        }
+                    }
+                    const res = await fetch(url);
+                    if (!res.ok) throw new Error('Network response was not ok');
+                    const data = await res.json();
+                    
+                    if (data.hits && data.hits.length > 0) {
+                        // Extract unique symbols
+                        const uniqueSymbols = [];
+                        const uniqueHits = [];
+                        for (const hit of data.hits) {
+                            if (hit.symbol && !uniqueSymbols.includes(hit.symbol)) {
+                                uniqueSymbols.push(hit.symbol);
+                                uniqueHits.push(hit);
+                            }
+                        }
+
+                        geneResultsDiv.innerHTML = uniqueHits.map(hit => `
+                            <div class="px-3 py-2 cursor-pointer hover:bg-slate-50 border-b border-slate-100 last:border-0 gene-item" data-symbol="${hit.symbol}">
+                                <div class="font-medium text-slate-800">${hit.symbol}</div>
+                                <div class="text-xs text-slate-500 truncate mt-0.5">${hit.name || ''}</div>
+                            </div>
+                        `).join('');
+                        geneResultsDiv.classList.remove('hidden');
+
+                        // Add click listeners
+                        document.querySelectorAll('.gene-item').forEach(item => {
+                            item.addEventListener('click', () => {
+                                const symbol = item.getAttribute('data-symbol');
+                                let currentText = geneTextarea.value;
+                                
+                                // Append appropriately
+                                if (currentText.length > 0 && !currentText.endsWith('\n')) {
+                                    currentText += '\n';
+                                }
+                                currentText += symbol + '\n';
+                                geneTextarea.value = currentText;
+                                
+                                // Clear
+                                geneSearchInput.value = '';
+                                geneResultsDiv.classList.add('hidden');
+                                geneTextarea.focus();
+                            });
+                        });
+                    } else {
+                        geneResultsDiv.innerHTML = '<div class="px-3 py-2 text-sm text-slate-500 text-center">No matching genes found</div>';
+                        geneResultsDiv.classList.remove('hidden');
+                    }
+                } catch (error) {
+                    console.error('Error fetching gene data:', error);
+                }
+            }, 300); // 300ms debounce
+        });
+
+        // Hide dropdown when clicking outside
+        document.addEventListener('click', (e) => {
+            if (!geneSearchInput.contains(e.target) && !geneResultsDiv.contains(e.target)) {
+                geneResultsDiv.classList.add('hidden');
+            }
+        });
+    }

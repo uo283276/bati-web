@@ -130,12 +130,5 @@
   </div>
 </div>
 
-<script>
-  window.addEventListener("load", () => {
-    const current = document.getElementById("hit-{{ hit_index }}");
-    if (current) {
-      current.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-  });
-</script>
+<script src="{{ url_for('scripts', path='viewer.js') }}" defer data-hit-index="{{ hit_index }}"></script>
 {% endblock %}

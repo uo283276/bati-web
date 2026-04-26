@@ -1,20 +1,11 @@
 import os
-from ..settings import get_settings
-from .project_service import get_project_metadata
+from .project_service import get_project_gt_path, get_project_metadata
 from .workspace_service import resolve_path
 
 
 def read_gt(project_name: str) -> dict[str, str]:
-    settings = get_settings()
-
-    # Prevent double .gt if the caller accidentally passed the full filename
-    base_name = project_name[:-3] if project_name.endswith(".gt") else project_name
-    
-    gt_path = os.path.join(
-        settings.workspace_dir,
-        "projects",
-        f"{base_name}.gt"
-    )
+    """Read a BATI `.gt` file from its real workspace location."""
+    gt_path = get_project_gt_path(project_name)
 
     if not os.path.exists(gt_path):
         raise FileNotFoundError(f"Project file not found: {gt_path}")
