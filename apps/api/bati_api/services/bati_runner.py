@@ -519,6 +519,8 @@ def send_bsniffer_action(session_id: str, action_input: str, *, timeout_s: Optio
 
             process.expect(
                 [
+                    r"Next sequence\?\s*\[y/n\]",
+                    r"Next sequence\?\s*\(y/n\)",
                     r".*\?.*",
                     r".*\[y/n\].*",
                     r".*\(y/n\).*",
@@ -530,8 +532,15 @@ def send_bsniffer_action(session_id: str, action_input: str, *, timeout_s: Optio
             _append_pexpect_output(session)
 
             process.sendline("y")
-            process.expect(r"Please type option number", timeout=timeout)
-            _append_pexpect_output(session)
+            try:
+                process.expect(r"Please type option number", timeout=timeout)
+                _append_pexpect_output(session)
+            except pexpect.EOF:
+                # BSniffer exits instead of redrawing the menu after passing the
+                # final available gene. That is a successful pass action, not a
+                # crash, so preserve the transcript and let the route update state.
+                _append_pexpect_output(session)
+                return session.transcript
 
         elif action_input == "7":
             process.sendline("7")

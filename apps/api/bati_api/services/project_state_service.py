@@ -6,8 +6,8 @@ import time
 from typing import Any
 
 from .gt_service import read_gt
-from .project_service import get_project_metadata, validate_project_name
-from .workspace_service import get_workspace_paths, resolve_path
+from .project_service import get_project_metadata, get_project_state_file_path, validate_project_name
+from .workspace_service import resolve_path
 
 
 # -----------------------------
@@ -16,10 +16,8 @@ from .workspace_service import get_workspace_paths, resolve_path
 
 def get_project_state_path(project_name: str) -> str:
     """Return the workflow-state JSON path for a project."""
-    # Keep workflow state separate from project metadata.
     base_name = validate_project_name(project_name)
-    projects_dir = get_workspace_paths().projects
-    return os.path.join(projects_dir, f"{base_name}.state.json")
+    return get_project_state_file_path(base_name)
 
 
 def _get_workspace_root(project_name: str) -> str | None:

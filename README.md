@@ -27,8 +27,8 @@ starts uvicorn with reload enabled.
 
 The backend reads configuration from environment variables:
 
-- `WORKSPACE_DIR`: default discovery workspace. Defaults to `./workspace` in
-  this repository.
+- `WORKSPACE_DIR`: default discovery index. Defaults to `./workspace` in this
+  repository. User projects can live in any workspace root selected in the UI.
 - `BATI_IMAGE`: Docker image used for BATI tools. Defaults to
   `mohingudino/bati:multiv1`.
 - `DOCKER_PLATFORM`: optional Docker platform override.
@@ -37,18 +37,21 @@ The backend reads configuration from environment variables:
 
 ## Project And Workspace Model
 
-Project discovery is indexed in `${WORKSPACE_DIR}/projects`.
+Project discovery is stored in `${WORKSPACE_DIR}/index.json`, but this
+is not the project data store unless the user chooses that folder as the
+workspace root.
 
 Legacy projects can store their real `{project}.gt` file directly there. Newer
 projects can use a user-selected workspace root; in that case BATI Web stores:
 
 - the real `.gt` file in `{workspace_root}/projects/{project}.gt`
-- project metadata in `${WORKSPACE_DIR}/projects/{project}.json`
-- a backup metadata copy in `{workspace_root}/projects/{project}.json`
-- workflow state in `${WORKSPACE_DIR}/projects/{project}.state.json`
+- project metadata in `{workspace_root}/projects/{project}.json`
+- workflow state in `{workspace_root}/projects/{project}.state.json`
+- a registry entry in `${WORKSPACE_DIR}/index.json` with the project
+  name, workspace root, and the paths above
 
-This split lets the UI find projects from one index while BATI tools run inside
-the correct mounted workspace.
+This split lets the UI find projects from one index while BATI tools and all
+workflow state remain inside the user-selected workspace root.
 
 ## Backend Organization
 

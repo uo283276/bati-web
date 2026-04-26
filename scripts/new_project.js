@@ -54,7 +54,21 @@
         allowFiles = _allowFiles;
         document.getElementById('file-modal-title').textContent = allowFiles ? 'Select File or Folder' : 'Select Folder';
         document.getElementById('file-modal').classList.remove('hidden');
-        loadPath("");
+
+        const activeInput = document.getElementById(inputId);
+        const currentValue = activeInput ? activeInput.value.trim() : "";
+        const workspaceRoot = document.getElementById('input-workspace').value.trim();
+
+        if (inputId !== 'input-workspace' && !workspaceRoot) {
+            closeFileBrowser();
+            alert('Select a workspace root first.');
+            document.getElementById('input-workspace').focus();
+            return;
+        }
+
+        // After the workspace root is selected, every subsequent picker starts
+        // there unless that specific field already has a path.
+        loadPath(currentValue || workspaceRoot || "");
     }
     
     function closeFileBrowser() {

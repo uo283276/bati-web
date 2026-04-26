@@ -322,6 +322,29 @@ def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str =
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"BSniffer action execution error: {e}")
 
+    try:
+        session_after = get_bsniffer_session(session_id)
+        session_is_alive = session_after.process.isalive()
+    except KeyError:
+        session_is_alive = False
+
+    if not session_is_alive:
+        stop_bsniffer_session(session_id)
+        if action == "pass_gene" and isinstance(gene_name_before, str):
+            import urllib.parse
+            msg = urllib.parse.quote(f"Skipped {gene_name_before}.")
+            return RedirectResponse(
+                url=f"/projects/{gt_filename}/bsniffer-load?msg={msg}",
+                status_code=303,
+            )
+        if action in ("accept_combination", "enter_manually") and isinstance(gene_name_before, str):
+            import urllib.parse
+            msg = urllib.parse.quote(f"Accepted {gene_name_before}.")
+            return RedirectResponse(
+                url=f"/projects/{gt_filename}/bsniffer-load?msg={msg}",
+                status_code=303,
+            )
+
     return RedirectResponse(
         url=f"/projects/{project_name}/bsniffer/view?session_id={session_id}",
         status_code=303,
