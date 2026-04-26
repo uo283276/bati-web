@@ -44,17 +44,21 @@ sub get_char {
     $line =~ s/\r?\n$//; # chomp
     
     # Handle composite commands from web UI
-    if ($line eq 'ctrlz') {
-        return chr(26);
+    my %cmd_map = (
+        'ctrlz' => chr(26),
+        'ctrlf' => chr(6),
+        'ctrlb' => chr(2),
+        'ctrlg' => chr(7),
+    );
+
+    if ($line =~ /^([^:]+)\:(.*)$/) {
+        my ($cmd, $val) = ($1, $2);
+        $self->{'_last_prompt_val'} = $val;
+        return $cmd_map{$cmd} if exists $cmd_map{$cmd};
+        return $cmd;
     }
-    elsif ($line =~ /^ctrlg\:(.*)$/) {
-        $self->{'_last_prompt_val'} = $1;
-        return chr(7);
-    }
-    elsif ($line =~ /^(.+?)\:(.*)$/) {
-        $self->{'_last_prompt_val'} = $2;
-        return $1;
-    }
+    
+    return $cmd_map{$line} if exists $cmd_map{$line};
     return lc($line);
 }
 sub message {

@@ -725,7 +725,21 @@
     const half = Math.floor(VIEWPORT_BP / 2);
 
     // Calculate viewport window (in internal coordinates)
+    const containerWidth = seqContainer.parentElement.clientWidth - 32;
+    const cellWidth = 14; // each nucleotide cell is 14px wide
+    const charsPerRow = Math.floor(containerWidth / cellWidth) || 1;
+
     let startIdx = Math.max(0, cpos - half);
+
+    // Center the cursor horizontally in the row
+    if (charsPerRow > 1) {
+      const targetCol = Math.floor(charsPerRow / 2);
+      // Find the startIdx nearest to 'half' upstream that puts cpos at targetCol
+      const rowsOffset = Math.floor((cpos - startIdx - targetCol) / charsPerRow);
+      startIdx = cpos - (rowsOffset * charsPerRow) - targetCol;
+      if (startIdx < 0) startIdx = 0;
+    }
+
     let endIdx = Math.min(seqLen, startIdx + VIEWPORT_BP);
     if (endIdx - startIdx < VIEWPORT_BP && startIdx > 0) {
       startIdx = Math.max(0, endIdx - VIEWPORT_BP);
@@ -937,6 +951,7 @@
     // Scroll cursor into view
     const cursorEl = seqContainer.querySelector(`[data-internal="${cpos}"]`);
     if (cursorEl) {
+      // Use block: 'nearest' to keep current row in view, but inline: 'center' for horizontal centering
       cursorEl.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
     }
   }
@@ -1079,6 +1094,7 @@
       'F3': 'k3',
       'f': 'f',
       'r': 'r',
+      'w': 'w',
     };
 
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -1092,7 +1108,12 @@
       setPeptideSearch();
     } else if (keyMap[e.key] && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
-      sendAction(keyMap[e.key]);
+      const mapped = keyMap[e.key];
+      if (mapped === 'w') {
+        promptAction('w', 'Enter warning message for current exon:');
+      } else {
+        sendAction(mapped);
+      }
     } else if (e.key === 'q' && !e.ctrlKey && !e.metaKey) {
       exitGenetuner();
     }
