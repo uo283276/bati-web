@@ -37,6 +37,24 @@ def home(request: Request):
         no_hits = sum(1 for g in genes if g.get("status") == "no_hits")
         pending = sum(1 for g in genes if g.get("status") == "pending")
         
+        # Check for summary files in results folder
+        summary_completed = False
+        blast_summary_completed = False
+        try:
+            from ..services.gt_service import read_gt
+            from ..services.project_service import get_project_metadata, resolve_path
+            import os
+            
+            gt = read_gt(project_name)
+            meta = get_project_metadata(project_name)
+            res_path_rel = gt.get("basepath")
+            if res_path_rel:
+                res_dir = resolve_path(res_path_rel, workspace_root=meta.get("workspace_root"))
+                summary_completed = os.path.exists(os.path.join(res_dir, "summary.txt"))
+                blast_summary_completed = os.path.exists(os.path.join(res_dir, "blast_summary.html"))
+        except Exception:
+            pass
+
         projects.append({
             "name": project_name,        # 'test'
             "filename": filename,       # 'test.gt'
@@ -50,8 +68,9 @@ def home(request: Request):
             },
             "genes": genes,
             "bgmix_ready": bgmix_ready,
-            "bgmix_completed": bgmix_state.get("completed", False),
+            "bgmix_completed": bgmix_state.get("completed", False) or blast_summary_completed,
             "bgmix_started": bgmix_state.get("started", False),
+            "summary_completed": summary_completed,
         })
 
     return templates.TemplateResponse("home.html", {"request": request, "projects": projects})

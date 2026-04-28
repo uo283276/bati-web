@@ -235,3 +235,52 @@ def add_gene_copy_route(project_name: str, gene_name: str):
         import logging
         logging.getLogger(__name__).error(traceback.format_exc())
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/projects/{project_name}/summary")
+def run_summary_route(project_name: str):
+    from ..services.project_service import run_project_summary
+    try:
+        result = run_project_summary(project_name)
+        if result["status"] == "error":
+            raise HTTPException(status_code=500, detail=result["message"])
+        return result
+    except Exception as e:
+        import traceback
+        import logging
+        logging.getLogger(__name__).error(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/projects/{project_name}/summary/view", response_class=HTMLResponse)
+def view_summary_page(request: Request, project_name: str):
+    return templates.TemplateResponse("summary_view.html", {"request": request, "project_name": project_name})
+
+
+@router.get("/projects/{project_name}/summary/result")
+def get_summary_result(project_name: str):
+    import os
+    from ..services.project_service import get_project_metadata, resolve_path
+    from ..services.gt_service import read_gt
+
+    try:
+        metadata = get_project_metadata(project_name)
+        workspace_root = metadata.get("workspace_root")
+        gt = read_gt(project_name)
+        results_path_rel = gt.get("basepath")
+        
+        if not results_path_rel:
+             raise HTTPException(status_code=404, detail="Results path not found in project config")
+             
+        results_dir = resolve_path(results_path_rel, workspace_root=workspace_root)
+        summary_path = os.path.join(results_dir, "summary.txt")
+        
+        if not os.path.exists(summary_path):
+            raise HTTPException(status_code=404, detail="summary.txt not found")
+            
+        with open(summary_path, "r", encoding="utf-8", errors="replace") as f:
+            content = f.read()
+            
+        return {"status": "success", "content": content, "path": summary_path}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

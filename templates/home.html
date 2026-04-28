@@ -3,6 +3,56 @@
 {% block title %}BATI Web - Home{% endblock %}
 
 {% block content %}
+<script>
+  window.runSummary = window.runSummary || async function(gtFilename, loopIndex) {
+    const btn = document.getElementById(`btn-summary-${loopIndex}`);
+    const originalContent = btn ? btn.innerHTML : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.add('opacity-50', 'cursor-not-allowed');
+      btn.innerHTML = '<span class="inline-block animate-spin mr-2">↻</span> Summarizing...';
+    }
+
+    try {
+      const res = await fetch(`/projects/${encodeURIComponent(gtFilename)}/summary`, { method: 'POST' });
+      const text = await res.text();
+      let data = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch (err) {
+        data = { detail: text };
+      }
+
+      if (res.ok && data.status === 'success') {
+        if (typeof window.showToast === 'function') {
+          window.showToast('Summary Complete', 'The project summary has been generated.', 'success');
+        }
+        setTimeout(() => window.location.reload(), 1500);
+      } else {
+        const message = data.detail || data.message || 'Failed to create summary';
+        if (typeof window.showToast === 'function') {
+          window.showToast('Error', message, 'error');
+        } else {
+          alert(message);
+        }
+      }
+    } catch (err) {
+      const message = 'Network error: ' + err.message;
+      if (typeof window.showToast === 'function') {
+        window.showToast('Error', message, 'error');
+      } else {
+        alert(message);
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.classList.remove('opacity-50', 'cursor-not-allowed');
+        btn.innerHTML = originalContent;
+      }
+    }
+  };
+</script>
+
 <div class="space-y-6">
   <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
     <div class="flex items-start justify-between gap-4">
@@ -89,12 +139,32 @@
                 class="rounded-lg border border-line bg-emerald-50 text-emerald-700 px-3 py-2 text-sm font-medium hover:bg-emerald-100 shadow-sm transition-all focus:ring-2 focus:ring-emerald-200">Launch
                 GeneTuner</button>
             </form>
+
             {% if p.bgmix_ready %}
             <a href="/projects/{{ p.filename }}/bgmix/start"
               class="rounded-lg border border-line {% if p.bgmix_completed %}bg-amber-50 text-amber-700 hover:bg-amber-100 focus:ring-amber-200{% else %}bg-amber-100 text-amber-800 hover:bg-amber-200 focus:ring-amber-300{% endif %} px-3 py-2 text-sm font-medium shadow-sm transition-all focus:ring-2 inline-block">
               {% if p.bgmix_completed %}✓ BGmix{% else %}● BGmix{% endif %}
             </a>
             {% endif %}
+
+            <div class="flex items-center gap-1">
+              <button id="btn-summary-{{loop.index}}" type="button"
+                onclick="window.runSummary('{{ p.filename }}', {{ loop.index }})"
+                class="rounded-lg border border-line bg-indigo-50 text-indigo-700 px-3 py-2 text-sm font-medium hover:bg-indigo-100 shadow-sm transition-all focus:ring-2 focus:ring-indigo-200">
+                {% if p.summary_completed %}Update summary{% else %}Create summary{% endif %}
+              </button>
+              {% if p.summary_completed %}
+              <a href="/projects/{{ p.filename }}/summary/view"
+                class="p-2 text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors" title="View summary">
+                <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                    d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                    d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                </svg>
+              </a>
+              {% endif %}
+            </div>
             <button type="button"
               onclick="document.getElementById('details-{{loop.index}}').classList.toggle('hidden'); document.getElementById('icon-{{loop.index}}').classList.toggle('rotate-180');"
               class="p-2 border border-line bg-white/50 text-slate-400 hover:text-slate-600 rounded-lg transition-transform hover:bg-slate-50">
@@ -113,7 +183,9 @@
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
             {% for gene in p.genes %}
             {% if gene.genetuner_completed %}
-            <div class="px-2 py-1.5 rounded-lg text-[10px] font-medium border flex items-center justify-between bg-blue-50 border-blue-200 text-blue-700 cursor-default" title="GeneTuner Complete">
+            <div
+              class="px-2 py-1.5 rounded-lg text-[10px] font-medium border flex items-center justify-between bg-blue-50 border-blue-200 text-blue-700 cursor-default"
+              title="GeneTuner Complete">
               <span class="truncate pr-1 uppercase" title="{{ gene.name }}">{{ gene.name }}</span>
               <div class="flex items-center gap-1.5 shrink-0">
                 <button type="button" onclick="event.stopPropagation(); addGeneCopy('{{ p.name }}', '{{ gene.name }}')"
@@ -123,9 +195,9 @@
                   </svg>
                 </button>
                 <div class="relative" title="Complete">
-                    <svg class="w-4 h-4 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 12l2 2 4-4" />
-                    </svg>
+                  <svg class="w-4 h-4 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 12l2 2 4-4" />
+                  </svg>
                 </div>
               </div>
             </div>
@@ -232,7 +304,7 @@
 <!-- Toast System -->
 <div id="toast-container" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2"></div>
 
-<script src="{{ url_for('scripts', path='common.js') }}" defer></script>
-<script src="{{ url_for('scripts', path='home.js') }}" defer></script>
+<script src="{{ url_for('scripts', path='common.js') }}?v=summary-20260428"></script>
+<script src="{{ url_for('scripts', path='home.js') }}?v=summary-20260428"></script>
 
 {% endblock %}

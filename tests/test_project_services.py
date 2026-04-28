@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from apps.api.bati_api.routes.bgmix import _find_blast_summary_path
+from apps.api.bati_api.routes.bgmix import _copy_bgmix_output_to_results, _find_blast_summary_path
 from apps.api.bati_api.services.gt_service import get_tbn_dir, read_gt
 from apps.api.bati_api.services.project_service import (
     ProjectCreateInput,
@@ -15,6 +15,7 @@ from apps.api.bati_api.services.project_service import (
     get_project_gt_path,
     get_project_registry_path,
     list_gt_projects,
+    run_project_summary,
 )
 from apps.api.bati_api.services.project_state_service import (
     get_project_state_path,
@@ -186,6 +187,63 @@ class ProjectServiceTests(unittest.TestCase):
         summary_path.write_text("<html>ok</html>", encoding="utf-8")
 
         self.assertEqual(_find_blast_summary_path("demo"), str(summary_path))
+
+    def test_bgmix_output_is_copied_to_project_results_folder(self) -> None:
+        create_gt_project(self._create_project_inputs())
+        generated_path = self.project_workspace / "projects" / "demo" / "blast_summary.html"
+        generated_path.parent.mkdir(parents=True, exist_ok=True)
+        generated_path.write_text("<html>generated</html>", encoding="utf-8")
+
+        stored_path = _copy_bgmix_output_to_results("demo", str(generated_path))
+
+        expected_path = self.project_workspace / "results" / "blast_summary.html"
+        self.assertEqual(stored_path, str(expected_path))
+        self.assertEqual(expected_path.read_text(encoding="utf-8"), "<html>generated</html>")
+        self.assertEqual(_find_blast_summary_path("demo"), str(expected_path))
+
+    @patch("subprocess.run")
+    @patch("apps.api.bati_api.services.bati_runner.ensure_patched_summary")
+    @patch("apps.api.bati_api.services.bati_runner._docker_exec_base_cmd")
+    def test_run_project_summary_moves_summary_txt_to_results_folder(
+        self,
+        docker_exec_base_cmd,
+        ensure_patched_summary,
+        subprocess_run,
+    ) -> None:
+        create_gt_project(self._create_project_inputs())
+        (self.project_workspace / "results" / "summary.txt").write_text("ok\n", encoding="utf-8")
+        docker_exec_base_cmd.return_value = ["docker", "exec", "-i", "-w", "/home/test/workspace", "container"]
+        subprocess_run.return_value.returncode = 0
+        subprocess_run.return_value.stdout = "Done!"
+        subprocess_run.return_value.stderr = ""
+
+        result = run_project_summary("demo")
+
+        shell_command = subprocess_run.call_args.args[0][-1]
+        self.assertEqual(result["status"], "success")
+        self.assertIn("summary.pl /home/test/workspace/projects/demo.gt", shell_command)
+        self.assertIn("mv -f summary.txt /home/test/workspace/results/summary.txt", shell_command)
+        self.assertNotIn("cd /home/test/workspace/results", shell_command)
+
+    @patch("subprocess.run")
+    @patch("apps.api.bati_api.services.bati_runner.ensure_patched_summary")
+    @patch("apps.api.bati_api.services.bati_runner._docker_exec_base_cmd")
+    def test_run_project_summary_errors_when_summary_txt_is_missing(
+        self,
+        docker_exec_base_cmd,
+        ensure_patched_summary,
+        subprocess_run,
+    ) -> None:
+        create_gt_project(self._create_project_inputs())
+        docker_exec_base_cmd.return_value = ["docker", "exec", "-i", "-w", "/home/test/workspace", "container"]
+        subprocess_run.return_value.returncode = 0
+        subprocess_run.return_value.stdout = "Done!"
+        subprocess_run.return_value.stderr = ""
+
+        result = run_project_summary("demo")
+
+        self.assertEqual(result["status"], "error")
+        self.assertIn("summary.txt was not created", result["message"])
 
 
 if __name__ == "__main__":

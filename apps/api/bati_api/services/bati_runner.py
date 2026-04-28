@@ -176,6 +176,39 @@ def ensure_patched_bsniffer(project_metadata: Optional[dict] = None) -> None:
     )
 
 
+def _patched_summary_path() -> Path:
+    return BASE_DIR / "apps" / "api" / "bati_api" / "bati_refactors" / "summary.pl"
+
+
+def ensure_patched_summary(project_metadata: Optional[dict] = None) -> None:
+    """Copy the locally patched summary.pl script into the running BATI container."""
+    workspace_root, external_mounts = _extract_container_info(project_metadata)
+    container_name = ensure_bati_container(
+        workspace_root=workspace_root,
+        external_mounts=external_mounts,
+    )
+    local_path = _patched_summary_path()
+
+    if not local_path.exists():
+        return
+
+    if not shutil.which("docker"):
+        raise RuntimeError("Docker CLI is not available in PATH")
+
+    subprocess.run(
+        ["docker", "cp", str(local_path), f"{container_name}:/usr/local/bin/summary.pl"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    subprocess.run(
+        ["docker", "exec", container_name, "chmod", "+x", "/usr/local/bin/summary.pl"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
 def _docker_exec_base_cmd(project_metadata: Optional[dict] = None) -> list[str]:
     workspace_root, external_mounts = _extract_container_info(project_metadata)
     container_name = ensure_bati_container(
