@@ -5,7 +5,7 @@ import re
 from typing import Optional
 
 from fastapi import APIRouter, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from ..services.bati_runner import (
@@ -254,6 +254,38 @@ def bsniffer_view(request: Request, project_name: str, session_id: str, msg: str
     )
 
 
+@router.get("/projects/{project_name}/bsniffer/state")
+def bsniffer_state(project_name: str, session_id: str):
+    """Return the current BSniffer session state as JSON for AJAX updates."""
+    try:
+        get_bsniffer_session(session_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Unknown BSniffer session")
+
+    try:
+        refresh_bsniffer_session_output(session_id, timeout_s=1.0)
+    except Exception:
+        pass
+
+    session = get_bsniffer_session(session_id)
+    stdout = session.transcript
+    context = _build_bsniffer_view_context(project_name, session_id, stdout)
+
+    if context is None:
+        return JSONResponse({"status": "loading", "stdout_preview": stdout[-2000:]})
+
+    return JSONResponse({
+        "status": "ready",
+        "gene_name": context["gene_name"],
+        "contig_name": context["contig_name"],
+        "combination": context["combination"],
+        "raw_score": context["raw_score"],
+        "combination_hits": (", ".join(map(str, context["combination_hits"]))
+                             if context["combination_hits"] else "-"),
+        "tbn_content": context["tbn_content"],
+    })
+
+
 @router.post("/projects/{gt_filename}/bsniffer/action")
 def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str = Form(...), manual_combination: Optional[str] = Form(None)):
     project_name = _project_name_from_gt_filename(gt_filename)
@@ -330,25 +362,15 @@ def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str =
 
     if not session_is_alive:
         stop_bsniffer_session(session_id)
+        import urllib.parse
         if action == "pass_gene" and isinstance(gene_name_before, str):
-            import urllib.parse
             msg = urllib.parse.quote(f"Skipped {gene_name_before}.")
-            return RedirectResponse(
-                url=f"/projects/{gt_filename}/bsniffer-load?msg={msg}",
-                status_code=303,
-            )
+            return JSONResponse({"redirect": f"/projects/{gt_filename}/bsniffer-load?msg={msg}"})
         if action in ("accept_combination", "enter_manually") and isinstance(gene_name_before, str):
-            import urllib.parse
             msg = urllib.parse.quote(f"Accepted {gene_name_before}.")
-            return RedirectResponse(
-                url=f"/projects/{gt_filename}/bsniffer-load?msg={msg}",
-                status_code=303,
-            )
+            return JSONResponse({"redirect": f"/projects/{gt_filename}/bsniffer-load?msg={msg}"})
 
-    return RedirectResponse(
-        url=f"/projects/{project_name}/bsniffer/view?session_id={session_id}",
-        status_code=303,
-    )
+    return JSONResponse({"status": "ok"})
 
 
 @router.post("/projects/{gt_filename}/bsniffer/close")

@@ -3,7 +3,10 @@
 {% block title %}BSniffer - {{ project_name }}{% endblock %}
 
 {% block content %}
-<div class="space-y-6">
+{# Root element carries session context for JS #}
+<div class="space-y-6" id="bsniffer-app"
+  data-project="{{ project_name }}"
+  data-session="{{ session_id }}">
 
   <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
     <div class="flex items-start justify-between gap-4">
@@ -18,42 +21,41 @@
           <label class="block text-xs font-semibold uppercase tracking-wide text-muted mb-1">Navigate Genes</label>
           <input type="text" id="geneSearch"
             class="w-full rounded-lg border border-line px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-            placeholder="Search genes…"
-            onclick="toggleGeneList()"
-            oninput="filterGenes()"
-            autocomplete="off" />
-          <div id="geneDropdown" class="absolute z-10 hidden mt-1 w-full max-h-64 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg">
+            placeholder="Search genes…" onclick="toggleGeneList()" oninput="filterGenes()" autocomplete="off" />
+          <div id="geneDropdown"
+            class="absolute z-10 hidden mt-1 w-full max-h-64 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg">
             {% for gene in all_genes %}
-              {% set passed = gene.status == 'skipped' or gene.status == 'accepted' or gene.status == 'no_hits' %}
-              {% if passed %}
-              <div class="gene-item flex justify-between items-center px-4 py-2 text-sm border-b border-slate-50 text-slate-400 bg-slate-50/50 cursor-not-allowed opacity-60"
-                   data-name="{{ gene.name|lower }}">
-                <span>{{ gene.name }}</span>
-                <span class="text-[10px] tracking-wider uppercase font-semibold">{{ gene.status }}</span>
-              </div>
-              {% else %}
-              <form method="post" action="/projects/{{ project_name }}.gt/bsniffer-load-gene"
-                    class="gene-item block border-b border-slate-50 last:border-0"
-                    data-name="{{ gene.name|lower }}">
-                <input type="hidden" name="gene_name" value="{{ gene.name }}">
-                <button type="submit"
-                  class="w-full text-left flex justify-between items-center px-4 py-2 text-sm transition-colors
+            {% set passed = gene.status == 'skipped' or gene.status == 'accepted' or gene.status == 'no_hits' %}
+            {% if passed %}
+            <div
+              class="gene-item flex justify-between items-center px-4 py-2 text-sm border-b border-slate-50 text-slate-400 bg-slate-50/50 cursor-not-allowed opacity-60"
+              data-name="{{ gene.name|lower }}">
+              <span>{{ gene.name }}</span>
+              <span class="text-[10px] tracking-wider uppercase font-semibold">{{ gene.status }}</span>
+            </div>
+            {% else %}
+            <form method="post" action="/projects/{{ project_name }}.gt/bsniffer-load-gene"
+              class="gene-item block border-b border-slate-50 last:border-0" data-name="{{ gene.name|lower }}">
+              <input type="hidden" name="gene_name" value="{{ gene.name }}">
+              <button type="submit"
+                class="w-full text-left flex justify-between items-center px-4 py-2 text-sm transition-colors
                   {% if gene.name == gene_name %}bg-blue-50 text-blue-700 font-semibold{% else %}text-slate-700 hover:bg-slate-50 font-medium{% endif %}">
-                  <span>{{ gene.name }}</span>
-                  {% if gene.name == gene_name %}<span class="text-[10px] bg-blue-100 text-blue-700 px-2 rounded-full">current</span>{% endif %}
-                </button>
-              </form>
-              {% endif %}
+                <span>{{ gene.name }}</span>
+                {% if gene.name == gene_name %}<span
+                  class="text-[10px] bg-blue-100 text-blue-700 px-2 rounded-full">current</span>{% endif %}
+              </button>
+            </form>
+            {% endif %}
             {% endfor %}
           </div>
         </div>
       </div>
 
       <div class="flex items-center gap-2">
-
         <form action="/projects/{{ project_name }}.gt/bsniffer/close" method="post" class="inline">
           <input type="hidden" name="session_id" value="{{ session_id }}">
-          <button type="submit" class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium transition-colors hover:bg-slate-50">
+          <button type="submit"
+            class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium transition-colors hover:bg-slate-50">
             Close session
           </button>
         </form>
@@ -61,31 +63,32 @@
     </div>
   </div>
 
+  <!-- State cards — IDs allow JS to update them in-place -->
   <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
 
     <div class="rounded-2xl border border-line bg-panel shadow-soft p-4 transition-shadow hover:shadow-md">
       <div class="text-xs uppercase tracking-wide text-muted">Gene</div>
-      <div class="mt-1 text-sm font-medium">{{ gene_name }}</div>
+      <div id="card-gene" class="mt-1 text-sm font-medium">{{ gene_name }}</div>
     </div>
 
     <div class="rounded-2xl border border-line bg-panel shadow-soft p-4 transition-shadow hover:shadow-md">
       <div class="text-xs uppercase tracking-wide text-muted">Contig</div>
-      <div class="mt-1 text-sm font-medium">{{ contig_name }}</div>
+      <div id="card-contig" class="mt-1 text-sm font-medium">{{ contig_name }}</div>
     </div>
 
     <div class="rounded-2xl border border-line bg-panel shadow-soft p-4 transition-shadow hover:shadow-md">
       <div class="text-xs uppercase tracking-wide text-muted">Combination</div>
-      <div class="mt-1 text-sm font-medium">{{ combination }}</div>
+      <div id="card-combination" class="mt-1 text-sm font-medium">{{ combination }}</div>
     </div>
 
     <div class="rounded-2xl border border-line bg-panel shadow-soft p-4 transition-shadow hover:shadow-md">
       <div class="text-xs uppercase tracking-wide text-muted">Raw score</div>
-      <div class="mt-1 text-sm font-medium">{{ raw_score }}</div>
+      <div id="card-raw-score" class="mt-1 text-sm font-medium">{{ raw_score }}</div>
     </div>
 
     <div class="rounded-2xl border border-line bg-panel shadow-soft p-4 transition-shadow hover:shadow-md sm:col-span-2 xl:col-span-4">
       <div class="text-xs uppercase tracking-wide text-muted">Combination hits</div>
-      <div class="mt-1 text-sm font-medium">{{ combination_hits or "-" }}</div>
+      <div id="card-combo-hits" class="mt-1 text-sm font-medium">{{ combination_hits or "-" }}</div>
     </div>
 
   </div>
@@ -98,65 +101,45 @@
           <h3 class="text-base font-semibold text-slate-900">BSniffer actions</h3>
           <p class="mt-1 text-sm text-muted">Advance the live terminal session without restarting it.</p>
         </div>
+        <!-- Busy spinner shown while an action is in-flight -->
+        <div id="bsniffer-busy" class="hidden text-xs font-semibold text-slate-500 animate-pulse">Working…</div>
       </div>
       <div class="flex flex-wrap items-center gap-2">
 
-      <form action="/projects/{{ project_name }}.gt/bsniffer/action" method="post">
-        <input type="hidden" name="action" value="accept_combination">
-        <input type="hidden" name="session_id" value="{{ session_id }}">
-        <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-emerald-700">
+        <button data-action="accept_combination"
+          class="bsniffer-action rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-emerald-700">
           Accept combination
         </button>
-      </form>
 
-      <form action="/projects/{{ project_name }}.gt/bsniffer/action" method="post">
-        <input type="hidden" name="action" value="previous_combination">
-        <input type="hidden" name="session_id" value="{{ session_id }}">
-        <button type="submit" class="rounded-lg border border-line bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100">
+        <button data-action="previous_combination"
+          class="bsniffer-action rounded-lg border border-line bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100">
           Previous combination
         </button>
-      </form>
 
-      <form action="/projects/{{ project_name }}.gt/bsniffer/action" method="post">
-        <input type="hidden" name="action" value="next_combination">
-        <input type="hidden" name="session_id" value="{{ session_id }}">
-        <button type="submit" class="rounded-lg border border-line bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100">
+        <button data-action="next_combination"
+          class="bsniffer-action rounded-lg border border-line bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100">
           Next combination
         </button>
-      </form>
 
-      <form action="/projects/{{ project_name }}.gt/bsniffer/action" method="post">
-        <input type="hidden" name="action" value="previous_contig">
-        <input type="hidden" name="session_id" value="{{ session_id }}">
-        <button type="submit" class="rounded-lg border border-line bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100">
+        <button data-action="previous_contig"
+          class="bsniffer-action rounded-lg border border-line bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100">
           Previous contig
         </button>
-      </form>
 
-      <form action="/projects/{{ project_name }}.gt/bsniffer/action" method="post">
-        <input type="hidden" name="action" value="next_contig">
-        <input type="hidden" name="session_id" value="{{ session_id }}">
-        <button type="submit" class="rounded-lg border border-line bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100">
+        <button data-action="next_contig"
+          class="bsniffer-action rounded-lg border border-line bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100">
           Next contig
         </button>
-      </form>
 
-      <form action="/projects/{{ project_name }}.gt/bsniffer/action" method="post" onsubmit="return confirm('Are you sure you want to pass this gene?');">
-        <input type="hidden" name="action" value="pass_gene">
-        <input type="hidden" name="session_id" value="{{ session_id }}">
-        <button type="submit" class="rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-amber-700">
+        <button data-action="pass_gene" data-confirm="Are you sure you want to pass this gene?"
+          class="bsniffer-action rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-amber-700">
           Pass gene
         </button>
-      </form>
 
-      <form id="manualForm" action="/projects/{{ project_name }}.gt/bsniffer/action" method="post" onsubmit="return handleManualEntry(event)">
-        <input type="hidden" name="action" value="enter_manually">
-        <input type="hidden" name="session_id" value="{{ session_id }}">
-        <input type="hidden" name="manual_combination" id="manualCombinationInput">
-        <button type="submit" class="rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-violet-700">
+        <button id="btn-enter-manually"
+          class="rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-violet-700">
           Enter manually
         </button>
-      </form>
 
       </div>
     </div>
@@ -173,25 +156,25 @@
       </div>
     </div>
 
-    <div class="max-h-[70vh] overflow-y-auto bg-white p-5">
+    <div id="tbn-scroll-container" class="max-h-[70vh] overflow-y-auto bg-white p-5">
       <div class="rounded-2xl border border-slate-800 bg-slate-950 shadow-inner">
         <div class="flex items-center justify-between border-b border-slate-800 px-4 py-2">
           <span class="text-xs font-semibold uppercase tracking-wide text-slate-400">TBN output</span>
           <span class="text-xs text-slate-500">scrollable</span>
         </div>
-        <pre class="overflow-auto whitespace-pre-wrap break-words p-4 text-[13px] leading-6 text-slate-100">{{ tbn_content }}</pre>
+        <pre id="tbn-pre"
+          class="overflow-auto whitespace-pre-wrap break-words p-4 text-[13px] leading-6 text-slate-100">{{ tbn_content }}</pre>
       </div>
     </div>
 
   </div>
 
-  <div class="rounded-2xl border border-dashed border-line bg-panel p-4 text-sm text-muted">
-    The manual entry option from BSniffer is not yet implemented in the web UI.
-  </div>
-
 </div>
 
 <script src="{{ url_for('scripts', path='common.js') }}" defer></script>
-<script src="{{ url_for('scripts', path='bsniffer_view.js') }}" defer></script>
+<script src="{{ url_for('scripts', path='bsniffer_view.js') }}" defer
+  data-project="{{ project_name }}"
+  data-session="{{ session_id }}"
+  data-contig="{{ contig_name }}"></script>
 <div id="toast-container" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2"></div>
 {% endblock %}

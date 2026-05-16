@@ -68,21 +68,22 @@
     <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[80vh] overflow-hidden flex flex-col">
       <div class="flex items-center justify-between p-6 border-b border-line">
         <h3 class="font-semibold text-slate-900">Live Execution Output</h3>
-        <button onclick="closeOutputModal()" class="text-slate-400 hover:text-slate-600">
-          <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        <button onclick="closeOutputModal()" title="Close" class="w-9 h-9 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+          </svg>
         </button>
       </div>
       
-      <div id="live-output" class="flex-1 overflow-y-auto p-4 bg-slate-900 font-mono text-sm text-slate-200 whitespace-pre-wrap break-words">
+      <div id="live-output" class="flex-1 overflow-y-auto p-4 pr-6 bg-slate-900 font-mono text-sm text-slate-200 whitespace-pre-wrap break-words">
         <p class="text-slate-500">Waiting for output...</p>
       </div>
       
-      <div class="border-t border-line p-4 flex items-center justify-end gap-2">
-        <div id="output-status" class="text-xs text-slate-500 mr-auto">
+      <div class="border-t border-line p-4 flex items-center justify-between gap-2">
+        <div id="output-status" class="text-xs text-slate-500">
           <span id="output-status-text">Running...</span>
         </div>
-        <button onclick="closeOutputModal()" class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50 transition-colors">
+        <button onclick="closeOutputModal()" class="rounded-lg border border-line bg-white px-4 py-2 text-sm font-medium hover:bg-slate-50 transition-colors">
           Close
         </button>
       </div>

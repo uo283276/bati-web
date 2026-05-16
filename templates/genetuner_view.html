@@ -27,11 +27,11 @@
     </div>
   </div>
 
-  <div class="flex flex-col xl:flex-row gap-6">
+  <div class="flex flex-col xl:flex-row gap-6" style="min-height: 0">
 
     <!-- Viewport Container -->
     <div
-      class="flex-1 rounded-2xl border border-slate-800 bg-slate-950 shadow-inner overflow-hidden flex flex-col h-[75vh]">
+      class="flex-1 rounded-2xl border border-slate-800 bg-slate-950 shadow-inner overflow-hidden flex flex-col" style="height: clamp(300px, 60vh, 75vh); min-height: 300px;">
       <div class="flex items-center justify-between border-b border-slate-800 px-4 py-2 bg-[#0B101D]">
         <div class="flex items-center gap-3">
           <span class="text-xs font-semibold uppercase tracking-wide text-slate-400">Nucleotide Sequence</span>
@@ -81,7 +81,7 @@
 
     <!-- Controls Sidebar -->
     <div
-      class="w-full xl:w-80 rounded-2xl border border-line bg-panel shadow-soft p-5 flex flex-col gap-4 max-h-[75vh] overflow-y-auto">
+      class="w-full xl:w-80 rounded-2xl border border-line bg-panel shadow-soft p-5 flex flex-col gap-4 overflow-y-auto" style="max-height: clamp(300px, 60vh, 75vh);">
       <!-- Accessibility Settings -->
       <div class="flex flex-col gap-2">
         <label

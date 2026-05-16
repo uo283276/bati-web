@@ -28,6 +28,7 @@ app = FastAPI(title="BATI Web MVP")
 # Browser behavior lives in plain JS files under ./scripts so templates stay
 # focused on markup and server-rendered data.
 app.mount("/scripts", StaticFiles(directory="scripts"), name="scripts")
+app.mount("/icons", StaticFiles(directory="icons"), name="icons")
 
 app.include_router(home_router)
 app.include_router(projects_router)
