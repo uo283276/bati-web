@@ -1,0 +1,36 @@
+# Git
+.git/
+.gitignore
+.github/
+
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# Development workspace (users mount their own)
+workspace/
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# Tests (not needed at runtime)
+tests/
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Docs / markdown (not needed at runtime)
+*.md
+
+# Conda / pip environments
+*.egg-info/
+dist/
+build/
+.env

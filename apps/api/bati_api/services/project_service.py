@@ -35,7 +35,8 @@ from .workspace_service import (
     ensure_workspace_structure,
     normalize_path_for_project,
     cleanup_external_mount_symlinks,
-    resolve_path
+    resolve_path,
+    to_container_accessible_path,
 )
 
 PROJECT_REGISTRY_FILENAME = "index.json"
@@ -66,15 +67,15 @@ def validate_project_name(name: str) -> str:
 def validate_workspace_root(workspace_root: str) -> str:
     """Validate that workspace_root is an absolute path and exists."""
     path = os.path.abspath(workspace_root)
-    if not os.path.isdir(path):
+    if not os.path.isdir(to_container_accessible_path(path)):
         raise ValueError(f"workspace_root must be an existing directory: {workspace_root}")
     return path
 
 
 def get_project_registry_path() -> str:
-    """Return the workspace-root registry that maps project names to real paths."""
+    """Return the fixed projects-info registry that maps project names to real paths."""
     paths = ensure_workspace_structure()
-    return os.path.join(paths.root, PROJECT_REGISTRY_FILENAME)
+    return os.path.join(paths.projects, PROJECT_REGISTRY_FILENAME)
 
 
 def _now_iso() -> str:
@@ -167,7 +168,7 @@ def list_gt_projects() -> list[str]:
     """
     List known projects as `.gt` filenames.
 
-    The default workspace's `index.json` registry owns discovery.
+    The fixed projects-info directory's `index.json` registry owns discovery.
     Legacy `.gt` or metadata files are migrated into that registry on read.
     """
     project_names: set[str] = set()
@@ -215,7 +216,7 @@ def _load_legacy_index_metadata(project_name: str) -> dict | None:
 
 
 def _migrate_legacy_project_to_registry(project_name: str) -> dict[str, str] | None:
-    """Register projects created before the workspace-level `index.json` existed."""
+    """Register projects created before the fixed projects-info registry existed."""
     name = validate_project_name(project_name)
     paths = ensure_workspace_structure()
     metadata = _load_legacy_index_metadata(name) or {}
@@ -226,14 +227,17 @@ def _migrate_legacy_project_to_registry(project_name: str) -> dict[str, str] | N
     else:
         workspace_root = paths.root
 
-    actual_projects_dir = os.path.join(workspace_root, "projects")
+    actual_projects_dir = paths.projects
     actual_gt = os.path.join(actual_projects_dir, f"{name}.gt")
 
+    legacy_workspace_gt = os.path.join(workspace_root, "projects", f"{name}.gt")
     indexed_gt = os.path.join(paths.projects, f"{name}.gt")
-    if not os.path.exists(actual_gt) and os.path.lexists(indexed_gt):
+    if not os.path.exists(actual_gt) and os.path.exists(legacy_workspace_gt):
+        actual_gt = legacy_workspace_gt
+        actual_projects_dir = os.path.dirname(actual_gt)
+    elif not os.path.exists(actual_gt) and os.path.lexists(indexed_gt):
         actual_gt = os.path.realpath(indexed_gt)
         actual_projects_dir = os.path.dirname(actual_gt)
-        workspace_root = os.path.dirname(actual_projects_dir)
 
     if not os.path.exists(actual_gt):
         return None
@@ -347,25 +351,28 @@ def create_gt_project(data: ProjectCreateInput) -> dict:
     """
     name = validate_project_name(data.project_name)
     workspace_root = validate_workspace_root(data.workspace_root)
+    paths = ensure_workspace_structure()
     
     if get_project_record(name):
         raise FileExistsError(f"Project {name} already exists in project registry.")
     
-    # Compute actual .gt path location (in user's workspace_root)
-    gt_path_actual = os.path.join(workspace_root, "projects", f"{name}.gt")
+    # BATI project definitions are app metadata, so they always live in the
+    # fixed projects-info directory. User documents remain in workspace_root or
+    # in individually mounted external locations.
+    gt_path_actual = os.path.join(paths.projects, f"{name}.gt")
     os.makedirs(os.path.dirname(gt_path_actual), exist_ok=True)
     
     if os.path.exists(gt_path_actual):
-        raise FileExistsError(f"Project {name} already exists at {workspace_root}")
-    meta_path_actual = os.path.join(workspace_root, "projects", f"{name}.json")
+        raise FileExistsError(f"Project {name} already exists in the BATI projects folder.")
+    meta_path_actual = os.path.join(paths.projects, f"{name}.json")
     if os.path.exists(meta_path_actual):
-        raise FileExistsError(f"Project {name} metadata already exists at {workspace_root}")
-    state_path_actual = os.path.join(workspace_root, "projects", f"{name}.state.json")
+        raise FileExistsError(f"Project {name} metadata already exists in the BATI projects folder.")
+    state_path_actual = os.path.join(paths.projects, f"{name}.state.json")
     if os.path.exists(state_path_actual):
-        raise FileExistsError(f"Project {name} workflow state already exists at {workspace_root}")
+        raise FileExistsError(f"Project {name} workflow state already exists in the BATI projects folder.")
     
     # Project folder for symlinks
-    project_folder = os.path.join(workspace_root, "projects", name)
+    project_folder = os.path.join(paths.projects, name)
     
     # Normalize paths with symlink support
     # Returns: (normalized_path, external_link_info) where external_link_info = (symlink_name, real_path)
@@ -390,7 +397,7 @@ def create_gt_project(data: ProjectCreateInput) -> dict:
     for symlink_info in [res_external, tbn_external, prots_external, nucs_external, db_external]:
         if symlink_info:
             symlink_name, real_path = symlink_info
-            external_links[symlink_name] = real_path
+            external_links[f"projects/{name}/{symlink_name}"] = real_path
     
     # Write .gt file
     gt_lines = [
@@ -417,7 +424,7 @@ def create_gt_project(data: ProjectCreateInput) -> dict:
         json.dump(meta, f, indent=2)
         f.write("\n")
 
-    state_path_actual = os.path.join(workspace_root, "projects", f"{name}.state.json")
+    state_path_actual = os.path.join(paths.projects, f"{name}.state.json")
     _register_project(
         _project_record(
             name=name,
@@ -461,22 +468,22 @@ def delete_gt_project(project_name: str) -> None:
             if os.path.exists(sidecar_path):
                 os.unlink(sidecar_path)
     elif workspace_root:
-        gt_path_actual = os.path.join(workspace_root, "projects", f"{project_name}.gt")
+        paths = ensure_workspace_structure()
+        gt_path_actual = os.path.join(paths.projects, f"{project_name}.gt")
         if os.path.exists(gt_path_actual):
             os.unlink(gt_path_actual)
 
         # Clean up symlinks in project folder
-        project_folder = os.path.join(workspace_root, "projects", project_name)
+        project_folder = os.path.join(paths.projects, project_name)
         cleanup_external_mount_symlinks(project_folder)
 
-    if workspace_root:
-        project_folder = os.path.join(workspace_root, "projects", project_name)
-        cleanup_external_mount_symlinks(project_folder)
+    paths = ensure_workspace_structure()
+    project_folder = os.path.join(paths.projects, project_name)
+    cleanup_external_mount_symlinks(project_folder)
     
     _remove_project_from_registry(project_name)
 
     # Clean up old discovery files from pre-registry versions.
-    paths = ensure_workspace_structure()
     meta_path_global = os.path.join(paths.projects, f"{project_name}.json")
     if os.path.exists(meta_path_global):
         os.unlink(meta_path_global)
@@ -615,7 +622,7 @@ def run_project_summary(project_name: str) -> dict:
         # Ensure summary.pl is in the container
         ensure_patched_summary(metadata)
         
-        rel_gt = os.path.relpath(gt_path, workspace_root)
+        rel_gt = os.path.join("projects", os.path.basename(gt_path))
         container_gt_path = to_container_path(rel_gt, workspace_root)
         
         container_results_dir = to_container_path(

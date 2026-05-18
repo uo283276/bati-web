@@ -25,10 +25,47 @@ starts uvicorn with reload enabled.
 
 ## Configuration
 
+## Run From Docker Hub
+
+Users do not need the source repository. They only need Docker Desktop and a
+small `docker-compose.yml` launcher file that defines the host folder mounts.
+They can save this file anywhere, for example in `~/BATI`, then run:
+
+```bash
+mkdir -p ~/BATI/bati-projects
+cd ~/BATI
+docker compose up -d
+```
+
+The launcher uses the published image `mgpereira/bati-web:latest`. The
+`bati-projects` folder next to the launcher stores only BATI project info.
+Input files and results can be selected elsewhere from the Browse dialog.
+
+For a one-command test without compose:
+
+```bash
+docker run -d --name bati-web \
+  -p 8000:8000 \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v "$HOME/BATI/bati-projects:/bati-projects" \
+  -v /Users:/Users \
+  -v /Volumes:/Volumes \
+  -v /private:/private \
+  -v /tmp:/tmp \
+  -e WORKSPACE_DIR=/Users \
+  -e PROJECTS_DIR=/bati-projects \
+  -e BATI_IMAGE=mohingudino/bati:multiv1 \
+  mgpereira/bati-web:latest
+```
+
+Then open <http://localhost:8000>.
+
 The backend reads configuration from environment variables:
 
-- `WORKSPACE_DIR`: default discovery index. Defaults to `./workspace` in this
-  repository. User projects can live in any workspace root selected in the UI.
+- `WORKSPACE_DIR`: default folder shown by the file browser. Defaults to
+  `./workspace` locally and `/Users` in Docker Compose.
+- `PROJECTS_DIR`: fixed BATI projects-info folder containing the registry,
+  `.gt` files, metadata, workflow state, and project-owned symlinks.
 - `BATI_IMAGE`: Docker image used for BATI tools. Defaults to
   `mohingudino/bati:multiv1`.
 - `DOCKER_PLATFORM`: optional Docker platform override.
@@ -37,21 +74,26 @@ The backend reads configuration from environment variables:
 
 ## Project And Workspace Model
 
-Project discovery is stored in `${WORKSPACE_DIR}/index.json`, but this
-is not the project data store unless the user chooses that folder as the
-workspace root.
+Project discovery and project sidecars are stored in the fixed
+`${PROJECTS_DIR}` folder. Each project metadata JSON stores its own
+`workspace_root`, so different BATI projects can point at different user
+document folders.
 
-Legacy projects can store their real `{project}.gt` file directly there. Newer
-projects can use a user-selected workspace root; in that case BATI Web stores:
+For each new project BATI Web stores:
 
-- the real `.gt` file in `{workspace_root}/projects/{project}.gt`
-- project metadata in `{workspace_root}/projects/{project}.json`
-- workflow state in `{workspace_root}/projects/{project}.state.json`
-- a registry entry in `${WORKSPACE_DIR}/index.json` with the project
-  name, workspace root, and the paths above
+- `${PROJECTS_DIR}/index.json`: the app registry
+- `${PROJECTS_DIR}/{project}.gt`: the BATI project file
+- `${PROJECTS_DIR}/{project}.json`: metadata including `workspace_root`
+- `${PROJECTS_DIR}/{project}.state.json`: workflow state
+- `${PROJECTS_DIR}/{project}/...`: project-owned links for folders outside the
+  selected workspace root
 
-This split lets the UI find projects from one index while BATI tools and all
-workflow state remain inside the user-selected workspace root.
+In Docker Compose, common host roots such as `/Users`, `/Volumes`, `/private`,
+and `/tmp` are mounted at the same absolute paths inside `bati-web`, so Browse
+shows real host paths. At runtime the BATI tools container mounts the selected
+workspace at `/home/test/workspace`, mounts `${PROJECTS_DIR}` at
+`/home/test/workspace/projects`, and mounts any out-of-workspace folders at the
+project paths recorded in the `.gt` file.
 
 ## Backend Organization
 

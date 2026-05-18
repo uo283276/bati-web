@@ -82,7 +82,7 @@ def create_symlink_in_project(
         target_path: Absolute path to target folder
     
     Returns:
-        The symlink path relative to workspace root (e.g., 'projects/myproject/prots_abc123/')
+        The BATI-visible path (e.g., 'projects/myproject/prots_abc123/')
     """
     os.makedirs(project_folder, exist_ok=True)
     
@@ -95,12 +95,10 @@ def create_symlink_in_project(
     # Create symlink
     os.symlink(target_path, symlink_path)
     
-    # Return relative path for .gt file (relative to workspace_root)
-    # project_folder is {workspace_root}/projects/{project_name}/
-    # so workspace_root is two levels up
-    workspace_root = os.path.dirname(os.path.dirname(project_folder))
-    rel_from_workspace = os.path.relpath(symlink_path, workspace_root)
-    rel_normalized = rel_from_workspace.replace("\\", "/")
+    # PROJECTS_DIR is mounted into BATI as /home/test/workspace/projects, so
+    # external links are always referenced through that stable container path.
+    project_name = os.path.basename(os.path.normpath(project_folder))
+    rel_normalized = f"projects/{project_name}/{symlink_name}"
     if not rel_normalized.endswith("/"):
         rel_normalized += "/"
     
@@ -113,15 +111,107 @@ def get_workspace_paths() -> WorkspacePaths:
 
     return WorkspacePaths(
         root=root,
-        projects=os.path.join(root, "projects"),
+        projects=os.path.abspath(s.projects_dir),
     )
 
 
 def ensure_workspace_structure() -> WorkspacePaths:
     paths = get_workspace_paths()
-    os.makedirs(paths.root, exist_ok=True)
     os.makedirs(paths.projects, exist_ok=True)
     return paths
+
+
+def to_docker_host_path(path: str) -> str:
+    """
+    Translate a path visible inside bati-web to the matching Docker-host path.
+
+    If deployments choose to expose host files through a prefix mount, this
+    maps container-visible paths back to Docker-host bind sources. The default
+    Compose file mounts host roots at their native paths, so this is usually a
+    no-op.
+    """
+    settings = get_settings()
+    path_abs = os.path.abspath(path)
+    if settings.projects_host_dir:
+        projects_abs = os.path.abspath(settings.projects_dir)
+        try:
+            rel_to_projects = os.path.relpath(path_abs, projects_abs)
+        except ValueError:
+            rel_to_projects = ".."
+        if rel_to_projects == ".":
+            return settings.projects_host_dir
+        if not rel_to_projects.startswith(".."):
+            return os.path.abspath(os.path.join(settings.projects_host_dir, rel_to_projects))
+
+    if not settings.host_mount_dir:
+        return path_abs
+
+    mount_abs = os.path.abspath(settings.host_mount_dir)
+    try:
+        rel = os.path.relpath(path_abs, mount_abs)
+    except ValueError:
+        return path_abs
+
+    if rel == ".":
+        return settings.host_root_dir
+    if rel.startswith(".."):
+        return path_abs
+
+    return os.path.abspath(os.path.join(settings.host_root_dir, rel))
+
+
+def to_container_accessible_path(path: str) -> str:
+    """
+    Translate a user-facing host path into the path visible to bati-web.
+
+    The default Compose file mounts host roots at native paths, so this is
+    usually a no-op. It remains for deployments that intentionally use a prefix
+    mount and set HOST_MOUNT_DIR/HOST_ROOT_DIR.
+    """
+    settings = get_settings()
+    path_abs = os.path.abspath(path)
+    if not settings.host_mount_dir:
+        return path_abs
+
+    mount_abs = os.path.abspath(settings.host_mount_dir)
+    try:
+        path_abs_relative_to_mount = os.path.relpath(path_abs, mount_abs)
+    except ValueError:
+        path_abs_relative_to_mount = ".."
+    if path_abs_relative_to_mount == "." or not path_abs_relative_to_mount.startswith(".."):
+        return path_abs
+
+    host_root = os.path.abspath(settings.host_root_dir)
+    try:
+        rel = os.path.relpath(path_abs, host_root)
+    except ValueError:
+        return path_abs
+
+    if rel == ".":
+        return mount_abs
+    if rel.startswith(".."):
+        return path_abs
+    return os.path.abspath(os.path.join(mount_abs, rel))
+
+
+def to_user_visible_path(path: str) -> str:
+    """Translate a mounted container path back to the host path shown in the UI."""
+    settings = get_settings()
+    path_abs = os.path.abspath(path)
+    if not settings.host_mount_dir:
+        return path_abs
+
+    mount_abs = os.path.abspath(settings.host_mount_dir)
+    try:
+        rel = os.path.relpath(path_abs, mount_abs)
+    except ValueError:
+        return path_abs
+
+    if rel == ".":
+        return os.path.abspath(settings.host_root_dir)
+    if rel.startswith(".."):
+        return path_abs
+    return os.path.abspath(os.path.join(settings.host_root_dir, rel))
 
 
 def normalize_path(path: str, is_dir: bool = False) -> str:
@@ -191,13 +281,15 @@ def normalize_path_for_project(
         return "", None
     
     workspace_root = os.path.abspath(workspace_root)
+    workspace_root_accessible = to_container_accessible_path(workspace_root)
     project_folder_abs = os.path.abspath(project_folder)
     target_abs = os.path.abspath(path)
+    target_accessible = to_container_accessible_path(target_abs)
     
-    if not os.path.exists(target_abs):
+    if not os.path.exists(target_accessible):
         raise FileNotFoundError(f"Path does not exist: {path}")
     
-    if not os.path.isdir(workspace_root):
+    if not os.path.isdir(workspace_root_accessible):
         raise ValueError(f"workspace_root does not exist: {workspace_root}")
     
     # Check if target is inside workspace_root
@@ -223,7 +315,7 @@ def normalize_path_for_project(
     symlink_name = f"{folder_name}_{uuid}"
     
     # Create symlink in project folder
-    symlink_rel_path = create_symlink_in_project(project_folder_abs, symlink_name, target_abs)
+    symlink_rel_path = create_symlink_in_project(project_folder_abs, symlink_name, target_accessible)
     
     normalized = symlink_rel_path
     external_link_info = (symlink_name, target_abs)
@@ -250,9 +342,17 @@ def resolve_path(path_value: str, workspace_root: Optional[str] = None) -> str:
         workspace_root = os.path.abspath(workspace_root)
         
     if os.path.isabs(path_value):
-        return os.path.normpath(path_value)
+        return os.path.normpath(to_container_accessible_path(path_value))
 
-    return os.path.normpath(os.path.join(workspace_root, path_value))
+    clean_rel = path_value.replace("\\", "/").lstrip("/")
+    if clean_rel == "projects" or clean_rel.startswith("projects/"):
+        paths = get_workspace_paths()
+        suffix = clean_rel.removeprefix("projects").lstrip("/")
+        projects_path = os.path.normpath(os.path.join(paths.projects, suffix))
+        if os.path.lexists(projects_path):
+            return os.path.realpath(projects_path)
+
+    return os.path.normpath(to_container_accessible_path(os.path.join(workspace_root, path_value)))
 
 
 def get_all_external_mounts(workspace_root: str) -> dict[str, str]:

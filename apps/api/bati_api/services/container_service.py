@@ -19,7 +19,7 @@ import hashlib
 from typing import Optional
 
 from ..settings import get_settings
-from .workspace_service import ensure_workspace_structure
+from .workspace_service import ensure_workspace_structure, get_workspace_paths, to_docker_host_path
 
 
 def get_bati_container_name(workspace_root: Optional[str] = None) -> str:
@@ -103,6 +103,7 @@ def _container_matches_config(
         return False
 
     expected_workspace = os.path.abspath(workspace_root)
+    expected_projects = os.path.abspath(get_workspace_paths().projects)
     expected_workdir = "/home/test/workspace"
 
     config = info.get("Config") or {}
@@ -116,15 +117,25 @@ def _container_matches_config(
         if mount.get("Destination") and mount.get("Source")
     }
 
-    if mount_map.get(expected_workdir) != expected_workspace:
+    if mount_map.get(expected_workdir) != to_docker_host_path(expected_workspace):
         return False
 
-    for uuid, external_path in (external_mounts or {}).items():
-        expected_dest = f"/home/test/external/{uuid}"
-        if mount_map.get(expected_dest) != os.path.abspath(external_path):
+    if mount_map.get("/home/test/workspace/projects") != to_docker_host_path(expected_projects):
+        return False
+
+    for mount_key, external_path in (external_mounts or {}).items():
+        expected_dest = _external_mount_destination(mount_key)
+        if mount_map.get(expected_dest) != to_docker_host_path(external_path):
             return False
 
     return True
+
+
+def _external_mount_destination(mount_key: str) -> str:
+    normalized = str(mount_key).replace("\\", "/").strip("/")
+    if normalized.startswith("projects/"):
+        return f"/home/test/workspace/{normalized}"
+    return f"/home/test/external/{normalized}"
 
 
 def ensure_bati_container(
@@ -142,6 +153,20 @@ def ensure_bati_container(
         Container name
     """
     settings = get_settings()
+
+    # ── Docker Compose mode ───────────────────────────────────────────────────
+    # When BATI_CONTAINER_NAME is set, the container is pre-started by Compose.
+    # Skip all creation logic; just verify it is running and return the name.
+    if settings.bati_container_name:
+        name = settings.bati_container_name
+        if not _container_running(name):
+            raise RuntimeError(
+                f"BATI container '{name}' is not running. "
+                "Make sure the 'bati' service is up: docker compose up -d bati"
+            )
+        return name
+
+    # ── Dynamic container management (local development) ─────────────────────
     name = get_bati_container_name(workspace_root)
     
     # Use provided workspace_root or global
@@ -179,14 +204,18 @@ def ensure_bati_container(
         "--log-opt", "max-file=3",
     ])
     
-    # Mount workspace_root at /home/test/workspace
-    cmd.extend(["-v", f"{ws_root}:/home/test/workspace"])
+    projects_dir = get_workspace_paths().projects
+
+    # Mount the selected project workspace at /home/test/workspace, then mount
+    # the fixed BATI projects-info folder into its expected projects/ location.
+    cmd.extend(["-v", f"{to_docker_host_path(ws_root)}:/home/test/workspace"])
+    cmd.extend(["-v", f"{to_docker_host_path(projects_dir)}:/home/test/workspace/projects"])
     
     # Mount external folders if provided
     if external_mounts:
-        for uuid, external_path in external_mounts.items():
-            external_abs = os.path.abspath(external_path)
-            cmd.extend(["-v", f"{external_abs}:/home/test/external/{uuid}"])
+        for mount_key, external_path in external_mounts.items():
+            external_abs = to_docker_host_path(external_path)
+            cmd.extend(["-v", f"{external_abs}:{_external_mount_destination(mount_key)}"])
     
     # Set working directory and container image
     cmd.extend([

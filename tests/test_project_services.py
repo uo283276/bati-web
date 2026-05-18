@@ -60,10 +60,10 @@ class ProjectServiceTests(unittest.TestCase):
     def test_custom_workspace_projects_are_discoverable_and_readable(self) -> None:
         result = create_gt_project(self._create_project_inputs())
 
-        actual_gt = self.project_workspace / "projects" / "demo.gt"
-        actual_json = self.project_workspace / "projects" / "demo.json"
-        actual_state = self.project_workspace / "projects" / "demo.state.json"
-        registry_path = self.default_workspace / "index.json"
+        actual_gt = self.default_workspace / "projects" / "demo.gt"
+        actual_json = self.default_workspace / "projects" / "demo.json"
+        actual_state = self.default_workspace / "projects" / "demo.state.json"
+        registry_path = self.default_workspace / "projects" / "index.json"
         indexed_gt = self.default_workspace / "projects" / "demo.gt"
         global_json = self.default_workspace / "projects" / "demo.json"
         global_state = self.default_workspace / "projects" / "demo.state.json"
@@ -75,9 +75,9 @@ class ProjectServiceTests(unittest.TestCase):
         self.assertTrue(actual_json.exists())
         self.assertTrue(actual_state.exists())
         self.assertTrue(registry_path.exists())
-        self.assertFalse(indexed_gt.exists())
-        self.assertFalse(global_json.exists())
-        self.assertFalse(global_state.exists())
+        self.assertTrue(indexed_gt.exists())
+        self.assertTrue(global_json.exists())
+        self.assertTrue(global_state.exists())
         self.assertIn("demo.gt", list_gt_projects())
         self.assertEqual(os.path.realpath(get_project_gt_path("demo.gt")), os.path.realpath(actual_gt))
         registry = json.loads(Path(get_project_registry_path()).read_text(encoding="utf-8"))
@@ -87,16 +87,15 @@ class ProjectServiceTests(unittest.TestCase):
         self.assertEqual(gt["tbnpath"], "tbn/")
         self.assertEqual(get_tbn_dir("demo"), str(self.project_workspace / "tbn"))
 
-    def test_registry_file_is_created_at_workspace_root(self) -> None:
+    def test_registry_file_is_created_in_projects_dir(self) -> None:
         missing_workspace = self.root / "missing-default-workspace"
         with patch.dict(os.environ, {"WORKSPACE_DIR": str(missing_workspace)}):
             registry_path = Path(get_project_registry_path())
 
-            self.assertEqual(registry_path, missing_workspace / "index.json")
-            self.assertTrue(missing_workspace.exists())
+            self.assertEqual(registry_path, missing_workspace / "projects" / "index.json")
+            self.assertTrue((missing_workspace / "projects").exists())
             self.assertEqual(list_gt_projects(), [])
             self.assertTrue(registry_path.exists())
-            self.assertFalse((missing_workspace / "projects" / "index.json").exists())
 
     def test_legacy_global_gt_projects_still_work(self) -> None:
         projects_dir = self.default_workspace / "projects"
@@ -110,10 +109,9 @@ class ProjectServiceTests(unittest.TestCase):
         self.assertEqual(read_gt("legacy")["basepath"], "results/")
 
     def test_legacy_external_metadata_migrates_to_registry(self) -> None:
-        external_projects = self.project_workspace / "projects"
+        external_projects = self.default_workspace / "projects"
         default_projects = self.default_workspace / "projects"
         external_projects.mkdir()
-        default_projects.mkdir()
 
         (external_projects / "external.gt").write_text(
             "tbnpath=tbn/\nppath=prots/\ndbpath=ref.db\nbasepath=results/\n",
@@ -135,7 +133,7 @@ class ProjectServiceTests(unittest.TestCase):
         )
 
         self.assertIn("external.gt", list_gt_projects())
-        self.assertFalse((default_projects / "external.gt").exists())
+        self.assertTrue((default_projects / "external.gt").exists())
         self.assertTrue((external_projects / "external.state.json").exists())
         self.assertEqual(os.path.realpath(get_project_gt_path("external")), os.path.realpath(external_projects / "external.gt"))
         registry = json.loads(Path(get_project_registry_path()).read_text(encoding="utf-8"))

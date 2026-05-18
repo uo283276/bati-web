@@ -12,9 +12,8 @@ Without a single source of truth, the application becomes fragile:
 different modules start building their own absolute paths, Docker image names,
 or timeout defaults. That quickly leads to hard-to-debug inconsistencies.
 
-Current scope
--------------
-- Fixed workspace directory
+- Fixed BATI projects-info directory
+- Default browse/workspace directory
 - BATI Docker image
 - Optional Docker platform
 - Default timeout values
@@ -28,18 +27,32 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parents[3]
 DEFAULT_WORKSPACE_DIR = BASE_DIR / "workspace"
+DEFAULT_PROJECTS_DIR = DEFAULT_WORKSPACE_DIR / "projects"
 
 @dataclass(frozen=True)
 class Settings:
     workspace_dir: str
+    projects_dir: str
+    projects_host_dir: str | None
+    host_mount_dir: str | None
+    host_root_dir: str
     bati_image: str
     docker_platform: str | None
     default_run_timeout_s: int
     tbex_timeout_s: int
+    bati_container_name: str | None  # pre-started container name (Docker Compose mode)
 
 
 def get_settings() -> Settings:
     workspace_dir = os.path.abspath(os.getenv("WORKSPACE_DIR", str(DEFAULT_WORKSPACE_DIR)))
+    projects_dir = os.path.abspath(os.getenv("PROJECTS_DIR", os.getenv("BATI_PROJECTS_DIR", str(DEFAULT_PROJECTS_DIR))))
+    projects_host_dir = os.getenv("PROJECTS_HOST_DIR") or None
+    if projects_host_dir:
+        projects_host_dir = os.path.abspath(projects_host_dir)
+    host_mount_dir = os.getenv("HOST_MOUNT_DIR") or None
+    if host_mount_dir:
+        host_mount_dir = os.path.abspath(host_mount_dir)
+    host_root_dir = os.path.abspath(os.getenv("HOST_ROOT_DIR", "/"))
     bati_image = os.getenv("BATI_IMAGE", "mohingudino/bati:multiv1")
     docker_platform = os.getenv("DOCKER_PLATFORM", "")
     default_run_timeout_s = int(os.getenv("DEFAULT_RUN_TIMEOUT_S", "300"))
@@ -47,8 +60,13 @@ def get_settings() -> Settings:
 
     return Settings(
         workspace_dir=workspace_dir,
+        projects_dir=projects_dir,
+        projects_host_dir=projects_host_dir,
+        host_mount_dir=host_mount_dir,
+        host_root_dir=host_root_dir,
         bati_image=bati_image,
         docker_platform=docker_platform,
         default_run_timeout_s=default_run_timeout_s,
         tbex_timeout_s=tbex_timeout_s,
+        bati_container_name=os.getenv("BATI_CONTAINER_NAME") or None,
     )

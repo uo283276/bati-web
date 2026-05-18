@@ -308,7 +308,7 @@ def list_directory(path: str = ""):
     List directory contents for the file browser.
     
     Args:
-        path: Empty string for home directory, or absolute/relative path
+        path: Empty string to start at the workspace root, or an absolute path
         
     Returns:
         {
@@ -318,37 +318,60 @@ def list_directory(path: str = ""):
         }
     """
     import logging
-    import os
     from pathlib import Path
     
     logger = logging.getLogger(__name__)
+    settings = get_settings()
+
+    # In container mode (BATI_CONTAINER_NAME set), the only accessible directory
+    # is the mounted workspace. Use it as the root and prevent navigating above it.
+    container_mode = bool(settings.bati_container_name)
+    workspace_root = Path(settings.workspace_dir).resolve()
     
     try:
         logger.debug(f"[FILE-BROWSER] list_directory called with path={repr(path)}")
         
-        # Default to home directory if empty
-        if not path or path == "":
-            current_path = Path.home()
-            logger.debug(f"[FILE-BROWSER] Empty path, using home: {current_path}")
+        # Default to workspace root (in container mode always; in dev mode when empty)
+        if not path:
+            current_path = workspace_root
+            logger.debug(f"[FILE-BROWSER] Empty path, using workspace root: {current_path}")
         else:
             current_path = Path(path).expanduser()
             logger.debug(f"[FILE-BROWSER] Input path: {path} -> expanded to: {current_path}")
         
         # Ensure it exists and is a directory
         if not current_path.exists():
-            logger.warning(f"[FILE-BROWSER] Path doesn't exist: {current_path}, falling back to home")
-            current_path = Path.home()
+            logger.warning(f"[FILE-BROWSER] Path doesn't exist: {current_path}, falling back to workspace")
+            current_path = workspace_root
         if not current_path.is_dir():
             logger.warning(f"[FILE-BROWSER] Path is not a directory: {current_path}, using parent")
             current_path = current_path.parent
         
         current_path = current_path.resolve()
+
+        # In container mode, clamp to workspace root if the user navigated outside
+        if container_mode:
+            try:
+                current_path.relative_to(workspace_root)
+            except ValueError:
+                logger.warning(f"[FILE-BROWSER] Container mode: path {current_path} is outside workspace, clamping to {workspace_root}")
+                current_path = workspace_root
+
         logger.debug(f"[FILE-BROWSER] Final current_path: {current_path}")
         
-        # Get parent
+        # Compute parent (None if we're already at the workspace root in container mode)
         parent_path = None
-        if current_path.parent != current_path:  # Not root
-            parent_path = str(current_path.parent)
+        if current_path.parent != current_path:  # not filesystem root
+            candidate_parent = current_path.parent
+            if container_mode:
+                # Don't expose parent if it's outside the workspace
+                try:
+                    candidate_parent.relative_to(workspace_root)
+                    parent_path = str(candidate_parent)
+                except ValueError:
+                    parent_path = None  # already at workspace root — no going up
+            else:
+                parent_path = str(candidate_parent)
         
         logger.debug(f"[FILE-BROWSER] parent_path: {parent_path}")
         
@@ -378,10 +401,11 @@ def list_directory(path: str = ""):
     except Exception as e:
         logger.exception(f"[FILE-BROWSER] Unexpected error: {e}")
         return {
-            "current_rel_path": str(Path.home()),
+            "current_rel_path": str(workspace_root),
             "parent_path": None,
             "items": []
         }
+
 
 
 @router.get("/projects/new", response_class=HTMLResponse)
