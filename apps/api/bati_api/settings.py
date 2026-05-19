@@ -53,7 +53,7 @@ def get_settings() -> Settings:
     if host_mount_dir:
         host_mount_dir = os.path.abspath(host_mount_dir)
     host_root_dir = os.path.abspath(os.getenv("HOST_ROOT_DIR", "/"))
-    bati_image = os.getenv("BATI_IMAGE", "mohingudino/bati:multiv1")
+    bati_image = os.getenv("BATI_IMAGE", "mohingudino/bati:multiv2")
     docker_platform = os.getenv("DOCKER_PLATFORM", "")
     default_run_timeout_s = int(os.getenv("DEFAULT_RUN_TIMEOUT_S", "300"))
     tbex_timeout_s = int(os.getenv("TBEX_TIMEOUT_S", "120"))

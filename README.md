@@ -54,7 +54,7 @@ docker run -d --name bati-web \
   -v /tmp:/tmp \
   -e WORKSPACE_DIR=/Users \
   -e PROJECTS_DIR=/bati-projects \
-  -e BATI_IMAGE=mohingudino/bati:multiv1 \
+  -e BATI_IMAGE=mohingudino/bati:multiv2 \
   mgpereira/bati-web:latest
 ```
 
@@ -67,7 +67,7 @@ The backend reads configuration from environment variables:
 - `PROJECTS_DIR`: fixed BATI projects-info folder containing the registry,
   `.gt` files, metadata, workflow state, and project-owned symlinks.
 - `BATI_IMAGE`: Docker image used for BATI tools. Defaults to
-  `mohingudino/bati:multiv1`.
+  `mohingudino/bati:multiv2`.
 - `DOCKER_PLATFORM`: optional Docker platform override.
 - `DEFAULT_RUN_TIMEOUT_S`: default command timeout in seconds.
 - `TBEX_TIMEOUT_S`: TBEX timeout in seconds.

@@ -38,5 +38,5 @@ services:
       # to the real host folder when creating BATI tool containers.
       HOST_MOUNT_DIR: /bati-projects
       HOST_ROOT_DIR: ${BATI_PROJECTS_PATH:-${PWD}/bati-projects}
-      BATI_IMAGE: mohingudino/bati:multiv1
+      BATI_IMAGE: mohingudino/bati:multiv2
     restart: unless-stopped
