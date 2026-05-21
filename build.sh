@@ -17,20 +17,22 @@ set -euo pipefail
 IMAGE="mgpereira/bati-web"
 TAG="${1:-latest}"
 
-echo "🔨 Building ${IMAGE}:${TAG} for linux/amd64..."
+PLATFORMS="${PLATFORMS:-linux/amd64,linux/arm64}"
+
+echo "🔨 Building ${IMAGE}:${TAG} for ${PLATFORMS}..."
 
 # Build and push in one step using buildx
 if [ "${TAG}" != "latest" ]; then
     # Version tag: push both the version tag and :latest
     docker buildx build \
-        --platform linux/amd64 \
+        --platform "${PLATFORMS}" \
         -t "${IMAGE}:${TAG}" \
         -t "${IMAGE}:latest" \
         --push \
         .
 else
     docker buildx build \
-        --platform linux/amd64 \
+        --platform "${PLATFORMS}" \
         -t "${IMAGE}:latest" \
         --push \
         .

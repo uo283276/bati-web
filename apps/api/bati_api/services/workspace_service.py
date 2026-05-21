@@ -282,9 +282,12 @@ def normalize_path_for_project(
     
     workspace_root = os.path.abspath(workspace_root)
     workspace_root_accessible = to_container_accessible_path(workspace_root)
+    workspace_root_real_accessible = os.path.realpath(workspace_root_accessible)
     project_folder_abs = os.path.abspath(project_folder)
     target_abs = os.path.abspath(path)
     target_accessible = to_container_accessible_path(target_abs)
+    real_target_accessible = os.path.realpath(target_accessible)
+    real_target_abs = to_user_visible_path(real_target_accessible)
     
     if not os.path.exists(target_accessible):
         raise FileNotFoundError(f"Path does not exist: {path}")
@@ -292,14 +295,17 @@ def normalize_path_for_project(
     if not os.path.isdir(workspace_root_accessible):
         raise ValueError(f"workspace_root does not exist: {workspace_root}")
     
-    # Check if target is inside workspace_root
+    # Check if target is inside workspace_root. If the selected path is a
+    # symlink that resolves outside the workspace, treat the real target as an
+    # external mount; otherwise BATI would see a broken symlink in its container.
     try:
         rel = os.path.relpath(target_abs, workspace_root)
-        if rel == ".":
-            normalized = ""
-        elif not rel.startswith(".."):
+        real_rel = os.path.relpath(real_target_accessible, workspace_root_real_accessible)
+        target_inside_workspace = rel == "." or not rel.startswith("..")
+        real_target_inside_workspace = real_rel == "." or not real_rel.startswith("..")
+        if target_inside_workspace and real_target_inside_workspace:
             # Path is inside workspace_root - return relative path
-            normalized = rel.replace("\\", "/")
+            normalized = "" if rel == "." else rel.replace("\\", "/")
             if is_dir and not normalized.endswith("/"):
                 normalized += "/"
             return normalized, None
@@ -310,15 +316,15 @@ def normalize_path_for_project(
     os.makedirs(project_folder_abs, exist_ok=True)
     
     # Generate UUID and symlink name
-    uuid = get_or_create_external_mount_uuid(workspace_root, target_abs)
+    uuid = get_or_create_external_mount_uuid(workspace_root, real_target_abs)
     folder_name = os.path.basename(target_abs.rstrip(os.sep))
     symlink_name = f"{folder_name}_{uuid}"
     
     # Create symlink in project folder
-    symlink_rel_path = create_symlink_in_project(project_folder_abs, symlink_name, target_accessible)
+    symlink_rel_path = create_symlink_in_project(project_folder_abs, symlink_name, real_target_accessible)
     
-    normalized = symlink_rel_path
-    external_link_info = (symlink_name, target_abs)
+    normalized = symlink_rel_path if is_dir else symlink_rel_path.rstrip("/")
+    external_link_info = (symlink_name, real_target_abs)
     
     return normalized, external_link_info
 

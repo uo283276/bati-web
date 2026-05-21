@@ -15,11 +15,11 @@ router = APIRouter()
 def list_directory(path: str = Query(None, description="Path to browse")):
     settings = get_settings()
     
-    # Default to the browsable root. In Docker Compose this is /Users by default.
+    # Default to the configured browsable root.
     if not path:
         path = settings.workspace_dir
 
-    path = to_container_accessible_path(path)
+    path = os.path.abspath(to_container_accessible_path(path))
     
     if not os.path.exists(path):
         raise HTTPException(status_code=404, detail="Path does not exist")

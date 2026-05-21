@@ -41,6 +41,15 @@ The launcher uses the published image `mgpereira/bati-web:latest`. The
 `bati-projects` folder next to the launcher stores only BATI project info.
 Input files and results can be selected elsewhere from the Browse dialog.
 
+By default the launcher opens Browse in the folder where `docker compose up`
+is run and also mounts the current user's home folder. To expose a different
+host folder, set `HOST_WORKSPACE` before starting:
+
+```bash
+export HOST_WORKSPACE=/Users/name/Documents
+docker compose up -d
+```
+
 For a one-command test without compose:
 
 ```bash
@@ -48,11 +57,10 @@ docker run -d --name bati-web \
   -p 8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$HOME/BATI/bati-projects:/bati-projects" \
-  -v /Users:/Users \
+  -v "$HOME:$HOME" \
   -v /Volumes:/Volumes \
   -v /private:/private \
-  -v /tmp:/tmp \
-  -e WORKSPACE_DIR=/Users \
+  -e WORKSPACE_DIR="$HOME" \
   -e PROJECTS_DIR=/bati-projects \
   -e BATI_IMAGE=mohingudino/bati:multiv2 \
   mgpereira/bati-web:latest
@@ -63,11 +71,14 @@ Then open <http://localhost:8000>.
 The backend reads configuration from environment variables:
 
 - `WORKSPACE_DIR`: default folder shown by the file browser. Defaults to
-  `./workspace` locally and `/Users` in Docker Compose.
+  `./workspace` locally and the mounted home folder in Docker Compose.
 - `PROJECTS_DIR`: fixed BATI projects-info folder containing the registry,
   `.gt` files, metadata, workflow state, and project-owned symlinks.
 - `BATI_IMAGE`: Docker image used for BATI tools. Defaults to
   `mohingudino/bati:multiv2`.
+- `BATI_PLATFORM`: optional platform override for BATI tool containers. Set it
+  to `linux/amd64` only if the BATI tool image is not available for your native
+  CPU architecture.
 - `DOCKER_PLATFORM`: optional Docker platform override.
 - `DEFAULT_RUN_TIMEOUT_S`: default command timeout in seconds.
 - `TBEX_TIMEOUT_S`: TBEX timeout in seconds.
@@ -88,12 +99,12 @@ For each new project BATI Web stores:
 - `${PROJECTS_DIR}/{project}/...`: project-owned links for folders outside the
   selected workspace root
 
-In Docker Compose, common host roots such as `/Users`, `/Volumes`, `/private`,
-and `/tmp` are mounted at the same absolute paths inside `bati-web`, so Browse
-shows real host paths. At runtime the BATI tools container mounts the selected
-workspace at `/home/test/workspace`, mounts `${PROJECTS_DIR}` at
-`/home/test/workspace/projects`, and mounts any out-of-workspace folders at the
-project paths recorded in the `.gt` file.
+In Docker Compose, the configured host workspace folder is mounted at the same
+absolute path inside `bati-web`, so Browse shows real host paths. At runtime
+the BATI tools container mounts the selected workspace at
+`/home/test/workspace`, mounts `${PROJECTS_DIR}` at
+`/home/test/workspace/projects`, and mounts any out-of-workspace folders at
+the project paths recorded in the `.gt` file.
 
 ## Backend Organization
 

@@ -3,6 +3,7 @@
 #
 # Usage:
 #   export BATI_PROJECTS_PATH=/absolute/path/to/bati-projects
+#   export HOST_WORKSPACE=/absolute/path/to/browse
 #   curl -O https://raw.githubusercontent.com/YOUR_ORG/YOUR_REPO/main/bati-web/docker-compose.yml
 #   docker compose up -d
 #   open http://localhost:8000
@@ -16,7 +17,6 @@ services:
   # ── BATI Web — FastAPI application ──────────────────────────────────────────
   bati-web:
     image: mgpereira/bati-web:latest
-    platform: linux/amd64
     ports:
       - "${PORT:-8000}:8000"
     volumes:
@@ -24,14 +24,16 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       # Fixed BATI project registry and project sidecars.
       - ${BATI_PROJECTS_PATH:-${PWD}/bati-projects}:/bati-projects
-      # Mount common host roots at the same absolute paths inside bati-web, so
-      # Browse shows and stores real host paths such as /Users/maria/...
-      - /Users:/Users
+      # Mount the host folder users should browse at the same absolute path
+      # inside bati-web, so Browse shows and stores real host paths.
+      - ${HOST_WORKSPACE:-${HOME}}:${HOST_WORKSPACE:-${HOME}}
+      # Also mount the launcher folder; Browse starts here by default.
+      - ${PWD}:${PWD}
+      # Extra macOS roots for external drives and /private/tmp paths.
       - /Volumes:/Volumes
       - /private:/private
-      - /tmp:/tmp
     environment:
-      WORKSPACE_DIR: ${BROWSE_ROOT:-/Users}
+      WORKSPACE_DIR: ${BROWSE_ROOT:-${PWD}}
       PROJECTS_DIR: /bati-projects
       PROJECTS_HOST_DIR: ${BATI_PROJECTS_PATH:-${PWD}/bati-projects}
       # Compatibility for older bati-web images: translate /bati-projects back
@@ -39,4 +41,7 @@ services:
       HOST_MOUNT_DIR: /bati-projects
       HOST_ROOT_DIR: ${BATI_PROJECTS_PATH:-${PWD}/bati-projects}
       BATI_IMAGE: mohingudino/bati:multiv2
+      # Optional: set BATI_PLATFORM=linux/amd64 if the BATI tool image is not
+      # available for your native CPU architecture.
+      DOCKER_PLATFORM: ${BATI_PLATFORM:-}
     restart: unless-stopped

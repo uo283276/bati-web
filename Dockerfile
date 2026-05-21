@@ -10,7 +10,7 @@
 # container can create and exec into BATI tool containers.
 # ─────────────────────────────────────────────────────────────────────────────
 
-FROM --platform=linux/amd64 python:3.11-slim
+FROM python:3.11-bookworm
 
 # ── Docker CLI (client only, no daemon) ───────────────────────────────────────
 RUN apt-get update \
@@ -20,7 +20,8 @@ RUN apt-get update \
  && curl -fsSL https://download.docker.com/linux/debian/gpg \
         | gpg --dearmor -o /etc/apt/keyrings/docker.gpg \
  && chmod a+r /etc/apt/keyrings/docker.gpg \
- && echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.gpg] \
+ && arch="$(dpkg --print-architecture)" \
+ && echo "deb [arch=${arch} signed-by=/etc/apt/keyrings/docker.gpg] \
           https://download.docker.com/linux/debian bookworm stable" \
         > /etc/apt/sources.list.d/docker.list \
  && apt-get update \
