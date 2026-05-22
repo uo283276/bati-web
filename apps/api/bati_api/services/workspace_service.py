@@ -296,19 +296,22 @@ def normalize_path_for_project(
         raise ValueError(f"workspace_root does not exist: {workspace_root}")
     
     # Check if target is inside workspace_root. If the selected path is a
-    # symlink that resolves outside the workspace, treat the real target as an
-    # external mount; otherwise BATI would see a broken symlink in its container.
+    # symlink that resolves outside the workspace, keep the workspace-relative
+    # path in the .gt file and mount the real target over that path inside the
+    # BATI container. That keeps outputs such as makeblastdb indexes next to
+    # the user's selected project file path.
     try:
         rel = os.path.relpath(target_abs, workspace_root)
         real_rel = os.path.relpath(real_target_accessible, workspace_root_real_accessible)
         target_inside_workspace = rel == "." or not rel.startswith("..")
         real_target_inside_workspace = real_rel == "." or not real_rel.startswith("..")
-        if target_inside_workspace and real_target_inside_workspace:
-            # Path is inside workspace_root - return relative path
+        if target_inside_workspace:
             normalized = "" if rel == "." else rel.replace("\\", "/")
             if is_dir and not normalized.endswith("/"):
                 normalized += "/"
-            return normalized, None
+            if real_target_inside_workspace:
+                return normalized, None
+            return normalized, (normalized.rstrip("/"), real_target_abs)
     except ValueError:
         pass
     
@@ -324,7 +327,7 @@ def normalize_path_for_project(
     symlink_rel_path = create_symlink_in_project(project_folder_abs, symlink_name, real_target_accessible)
     
     normalized = symlink_rel_path if is_dir else symlink_rel_path.rstrip("/")
-    external_link_info = (symlink_name, real_target_abs)
+    external_link_info = (normalized.rstrip("/"), real_target_abs)
     
     return normalized, external_link_info
 

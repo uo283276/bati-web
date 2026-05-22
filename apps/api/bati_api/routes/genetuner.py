@@ -115,9 +115,18 @@ def genetuner_start(
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"GeneTuner execution error: {exc}") from exc
 
+    try:
+        payload = json.loads(initial_json)
+    except json.JSONDecodeError as exc:
+        stop_genetuner_session(session_id)
+        raise HTTPException(
+            status_code=500,
+            detail="GeneTuner did not return valid initial JSON. Check the BATI container logs for the underlying GeneTuner/BLAST error.",
+        ) from exc
+
     mark_genetuner_started(project_name, gene)
 
-    return JSONResponse(content={"session_id": session_id, "state": json.loads(initial_json)})
+    return JSONResponse(content={"session_id": session_id, "state": payload})
 
 
 @router.post("/projects/{gt_filename}/genetuner/action")

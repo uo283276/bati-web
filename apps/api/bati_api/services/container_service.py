@@ -105,6 +105,8 @@ def _container_matches_config(
     expected_workspace = os.path.abspath(workspace_root)
     expected_projects = os.path.abspath(get_workspace_paths().projects)
     expected_workdir = "/home/test/workspace"
+    expected_project_workspace = "/home/test/project-workspace"
+    expected_projects_dir = "/home/test/bati-projects"
 
     config = info.get("Config") or {}
     if config.get("WorkingDir") != expected_workdir:
@@ -117,14 +119,16 @@ def _container_matches_config(
         if mount.get("Destination") and mount.get("Source")
     }
 
-    if mount_map.get(expected_workdir) != to_docker_host_path(expected_workspace):
+    if mount_map.get(expected_project_workspace) != to_docker_host_path(expected_workspace):
         return False
 
-    if mount_map.get("/home/test/workspace/projects") != to_docker_host_path(expected_projects):
+    if mount_map.get(expected_projects_dir) != to_docker_host_path(expected_projects):
         return False
 
     for mount_key, external_path in (external_mounts or {}).items():
         expected_dest = _external_mount_destination(mount_key)
+        if not expected_dest:
+            expected_dest = to_docker_host_path(external_path)
         if mount_map.get(expected_dest) != to_docker_host_path(external_path):
             return False
 
@@ -134,7 +138,9 @@ def _container_matches_config(
 def _external_mount_destination(mount_key: str) -> str:
     normalized = str(mount_key).replace("\\", "/").strip("/")
     if normalized.startswith("projects/"):
-        return f"/home/test/workspace/{normalized}"
+        return f"/home/test/bati-projects/{normalized.removeprefix('projects/')}"
+    if "/" in normalized:
+        return f"/home/test/project-workspace/{normalized}"
     return f"/home/test/external/{normalized}"
 
 
@@ -206,22 +212,34 @@ def ensure_bati_container(
     
     projects_dir = get_workspace_paths().projects
 
-    # Mount the selected project workspace at /home/test/workspace, then mount
-    # the fixed BATI projects-info folder into its expected projects/ location.
-    cmd.extend(["-v", f"{to_docker_host_path(ws_root)}:/home/test/workspace"])
-    cmd.extend(["-v", f"{to_docker_host_path(projects_dir)}:/home/test/workspace/projects"])
+    # Avoid nested bind mounts under /home/test/workspace. Docker Desktop can
+    # apply the parent workspace mount after child mounts, hiding projects/.
+    # Instead mount sources elsewhere and build /home/test/workspace from
+    # symlinks inside the container.
+    cmd.extend(["-v", f"{to_docker_host_path(ws_root)}:/home/test/project-workspace"])
+    cmd.extend(["-v", f"{to_docker_host_path(projects_dir)}:/home/test/bati-projects"])
     
     # Mount external folders if provided
     if external_mounts:
         for mount_key, external_path in external_mounts.items():
             external_abs = to_docker_host_path(external_path)
-            cmd.extend(["-v", f"{external_abs}:{_external_mount_destination(mount_key)}"])
+            destination = _external_mount_destination(mount_key)
+            cmd.extend(["-v", f"{external_abs}:{destination}"])
     
     # Set working directory and container image
     cmd.extend([
-        "-w", "/home/test/workspace",
         settings.bati_image,
-        "tail", "-f", "/dev/null",
+        "sh", "-lc",
+        (
+            "mkdir -p /home/test/workspace && "
+            "find /home/test/workspace -mindepth 1 -maxdepth 1 -exec rm -rf {} + && "
+            "for item in /home/test/project-workspace/* /home/test/project-workspace/.[!.]* /home/test/project-workspace/..?*; do "
+            "  [ -e \"$item\" ] || continue; "
+            "  ln -s \"$item\" \"/home/test/workspace/$(basename \"$item\")\"; "
+            "done && "
+            "ln -sfn /home/test/bati-projects /home/test/workspace/projects && "
+            "cd /home/test/workspace && tail -f /dev/null"
+        ),
     ])
 
     p = _run_docker_cmd(cmd)

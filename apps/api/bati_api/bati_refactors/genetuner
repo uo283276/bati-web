@@ -2433,6 +2433,8 @@ sub bl2seq {
   my $command = $hash->{'p'} || 'tblastn';
   delete($hash->{'p'});
   foreach my $argument ( keys %$hash ) {
+    next if ($command eq 'blastn' && $argument eq 'seg');
+    next if ($command eq 'tblastn' && $argument eq 'dust');
     $command .= " \-$argument $hash->{$argument}";
   }
   my $result = `$command`;

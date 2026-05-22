@@ -396,8 +396,8 @@ def create_gt_project(data: ProjectCreateInput) -> dict:
     external_links = {}
     for symlink_info in [res_external, tbn_external, prots_external, nucs_external, db_external]:
         if symlink_info:
-            symlink_name, real_path = symlink_info
-            external_links[f"projects/{name}/{symlink_name}"] = real_path
+            mount_key, real_path = symlink_info
+            external_links[mount_key] = real_path
     
     # Write .gt file
     gt_lines = [

@@ -114,15 +114,7 @@ def _patched_genetuner_path() -> Path:
     return BASE_DIR / "apps" / "api" / "bati_api" / "bati_refactors" / "genetuner"
 
 
-def ensure_patched_genetuner(project_metadata: Optional[dict] = None) -> None:
-    """Copy the locally patched genetuner script into the running BATI container."""
-    workspace_root, external_mounts = _extract_container_info(project_metadata)
-    container_name = ensure_bati_container(
-        workspace_root=workspace_root,
-        external_mounts=external_mounts,
-    )
-    local_path = _patched_genetuner_path()
-
+def _copy_executable_to_container(local_path: Path, container_name: str, destination: str) -> None:
     if not local_path.exists():
         return
 
@@ -130,17 +122,35 @@ def ensure_patched_genetuner(project_metadata: Optional[dict] = None) -> None:
         raise RuntimeError("Docker CLI is not available in PATH")
 
     subprocess.run(
-        ["docker", "cp", str(local_path), f"{container_name}:/usr/local/bin/genetuner"],
+        ["docker", "cp", str(local_path), f"{container_name}:{destination}"],
         check=True,
         capture_output=True,
         text=True,
     )
     subprocess.run(
-        ["docker", "exec", container_name, "chmod", "+x", "/usr/local/bin/genetuner"],
+        ["docker", "exec", container_name, "chmod", "+x", destination],
         check=True,
         capture_output=True,
         text=True,
     )
+
+
+def _copy_patched_genetuner(container_name: str) -> None:
+    _copy_executable_to_container(_patched_genetuner_path(), container_name, "/usr/local/bin/genetuner")
+
+
+def _copy_patched_bsniffer(container_name: str) -> None:
+    _copy_executable_to_container(_patched_bsniffer_path(), container_name, "/usr/local/bin/bsniffer")
+
+
+def ensure_patched_genetuner(project_metadata: Optional[dict] = None) -> None:
+    """Copy the locally patched genetuner script into the running BATI container."""
+    workspace_root, external_mounts = _extract_container_info(project_metadata)
+    container_name = ensure_bati_container(
+        workspace_root=workspace_root,
+        external_mounts=external_mounts,
+    )
+    _copy_patched_genetuner(container_name)
 
 
 def _patched_bsniffer_path() -> Path:
@@ -154,26 +164,7 @@ def ensure_patched_bsniffer(project_metadata: Optional[dict] = None) -> None:
         workspace_root=workspace_root,
         external_mounts=external_mounts,
     )
-    local_path = _patched_bsniffer_path()
-
-    if not local_path.exists():
-        return
-
-    if not shutil.which("docker"):
-        raise RuntimeError("Docker CLI is not available in PATH")
-
-    subprocess.run(
-        ["docker", "cp", str(local_path), f"{container_name}:/usr/local/bin/bsniffer"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    subprocess.run(
-        ["docker", "exec", container_name, "chmod", "+x", "/usr/local/bin/bsniffer"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    _copy_patched_bsniffer(container_name)
 
 
 def _patched_summary_path() -> Path:
@@ -239,7 +230,8 @@ def _docker_exec_interactive_cmd(project_metadata: Optional[dict] = None) -> lis
         workspace_root=workspace_root,
         external_mounts=external_mounts,
     )
-    return ["docker", "exec", "-it", "-w", "/home/test/workspace", container_name]
+    exec_flag = "-i" if Path("/.dockerenv").exists() else "-it"
+    return ["docker", "exec", exec_flag, "-w", "/home/test/workspace", container_name]
 
 
 def _append_pexpect_output(session: BSnifferSession) -> None:
@@ -411,17 +403,17 @@ def start_bsniffer_session(
         raise ValueError("Invalid project filename")
 
     cleanup_stale_bsniffer_sessions()
-    ensure_patched_bsniffer(project_metadata=project_metadata)
 
     settings = get_settings()
     timeout = timeout_s or settings.default_run_timeout_s
 
-    # If a gene_name is given, use the CLI shortcut: bsniffer [project_name] [gene_name]
+    # If a gene_name is given, use the CLI shortcut: bsniffer [project_file] [gene_name]
     # This jumps directly to that gene without the welcome screen.
-    # BSniffer resolves the .gt file from the projects/ folder internally — just pass the bare name.
+    # BATI multiv2 expects the .gt filename here; older versions accepted the bare name.
     if gene_name:
-        base_name = gt_filename[:-3] if gt_filename.endswith(".gt") else gt_filename
-        cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bsniffer", base_name, gene_name]
+        project_ref = gt_filename if gt_filename.endswith(".gt") else f"{gt_filename}.gt"
+        cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bsniffer", project_ref, gene_name]
+        _copy_patched_bsniffer(cmd[5])
         process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout)
 
         session_id = str(uuid.uuid4())[:8]
@@ -464,6 +456,7 @@ def start_bsniffer_session(
     # Default path: launch bsniffer interactively and select the existing project
     # before returning the session.
     cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bsniffer"]
+    _copy_patched_bsniffer(cmd[5])
     process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout)
 
     session_id = str(uuid.uuid4())[:8]
@@ -484,8 +477,8 @@ def start_bsniffer_session(
         process.expect(r"Which project do you want to open\?")
         _append_pexpect_output(session)
 
-        base_name = gt_filename[:-3] if gt_filename.endswith(".gt") else gt_filename
-        process.sendline(base_name)
+        project_ref = gt_filename if gt_filename.endswith(".gt") else f"{gt_filename}.gt"
+        process.sendline(project_ref)
         process.expect(r"Please type option number", timeout=timeout)
         _append_pexpect_output(session)
         
@@ -521,8 +514,9 @@ def run_mark_used_hits_standalone(project_name: str, gt_filename: str, gene_name
     except FileNotFoundError:
         return
 
-    base_name = gt_filename[:-3] if gt_filename.endswith(".gt") else gt_filename
-    cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bsniffer", base_name, gene_name]
+    project_ref = gt_filename if gt_filename.endswith(".gt") else f"{gt_filename}.gt"
+    cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bsniffer", project_ref, gene_name]
+    _copy_patched_bsniffer(cmd[5])
     
     try:
         process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout_s)
@@ -682,12 +676,12 @@ def start_genetuner_session(
     timeout = timeout_s or max(settings.default_run_timeout_s, 20)
 
     cleanup_stale_genetuner_sessions()
-    ensure_patched_genetuner(project_metadata=project_metadata)
 
     # GeneTuner CLI takes: genetuner [project_name] [gene] --webout
     # It resolves the .gt file from the projects/ folder internally.
     base_name = gt_filename[:-3] if gt_filename.endswith(".gt") else gt_filename
     cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["genetuner", base_name, gene, "--webout"]
+    _copy_patched_genetuner(cmd[5])
     process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout)
 
     session_id = str(uuid.uuid4())[:8]
