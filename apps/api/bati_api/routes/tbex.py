@@ -7,6 +7,7 @@ from fastapi.responses import PlainTextResponse
 
 from ..services.bati_runner import run_shell, run_tbex_load
 from ..services.project_service import get_project_metadata
+from ..services.run_service import log_project_error
 
 router = APIRouter()
 
@@ -38,6 +39,7 @@ def _run_tbex_background(project_name: str, gt_filename: str, job_id: str) -> No
             "stderr": r.stderr,
         }
     except Exception as e:
+        log_project_error(project_name, context="tbex.background", error=e)
         _tbex_jobs[job_id] = {
             "status": "error",
             "run_id": job_id,

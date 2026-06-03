@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+import os
+
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from ..services.project_service import list_gt_projects
-
-from ..services.project_state_service import get_all_bsniffer_genes, get_bgmix_state, is_project_ready_for_bgmix
+from ..services.gt_service import read_gt
+from ..services.project_service import (
+    get_project_metadata,
+    list_gt_projects,
+    list_project_notes,
+)
+from ..services.project_state_service import get_all_bsniffer_genes, get_bgmix_state
+from ..services.run_service import log_project_error
+from ..services.workspace_service import resolve_path
 
 templates = Jinja2Templates(directory="templates")
 router = APIRouter()
@@ -23,13 +31,21 @@ def home(request: Request):
         
         try:
             genes = get_all_bsniffer_genes(project_name)
-        except Exception:
+        except Exception as exc:
             # Fallback if tbn dir not yet created or other error
+            log_project_error(project_name, context="home.load_genes", error=exc)
             genes = []
         
         # Get BGmix state
         bgmix_state = get_bgmix_state(project_name)
-        bgmix_ready = is_project_ready_for_bgmix(project_name)
+        notes = []
+        try:
+            # Notes are optional metadata; a malformed or missing sidecar should
+            # not prevent the project list from rendering.
+            notes = list_project_notes(project_name)
+        except Exception as exc:
+            log_project_error(project_name, context="home.load_notes", error=exc)
+            notes = []
             
         total = len(genes)
         accepted = sum(1 for g in genes if g.get("status") == "accepted")
@@ -41,10 +57,6 @@ def home(request: Request):
         summary_completed = False
         blast_summary_completed = False
         try:
-            from ..services.gt_service import read_gt
-            from ..services.project_service import get_project_metadata, resolve_path
-            import os
-            
             gt = read_gt(project_name)
             meta = get_project_metadata(project_name)
             res_path_rel = gt.get("basepath")
@@ -52,7 +64,8 @@ def home(request: Request):
                 res_dir = resolve_path(res_path_rel, workspace_root=meta.get("workspace_root"))
                 summary_completed = os.path.exists(os.path.join(res_dir, "summary.txt"))
                 blast_summary_completed = os.path.exists(os.path.join(res_dir, "blast_summary.html"))
-        except Exception:
+        except Exception as exc:
+            log_project_error(project_name, context="home.check_summary_files", error=exc)
             pass
 
         projects.append({
@@ -67,7 +80,7 @@ def home(request: Request):
                 "completed": accepted + skipped + no_hits
             },
             "genes": genes,
-            "bgmix_ready": bgmix_ready,
+            "notes": notes,
             "bgmix_completed": bgmix_state.get("completed", False) or blast_summary_completed,
             "bgmix_started": bgmix_state.get("started", False),
             "summary_completed": summary_completed,

@@ -8,8 +8,9 @@
 #   docker compose up -d
 #   open http://localhost:8000
 #
-# BATI_PROJECTS_PATH is the only fixed app data folder. User documents stay
-# outside the app data folder and are mounted at their real host paths.
+# BATI_PROJECTS_PATH is the fixed app data folder. HOST_WORKSPACE is the host
+# folder exposed to Browse; project runs mount only each project root and the
+# external paths recorded in its metadata.
 # ─────────────────────────────────────────────────────────────────────────────
 
 services:
@@ -24,23 +25,16 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       # Fixed BATI project registry and project sidecars.
       - ${BATI_PROJECTS_PATH:-${PWD}/bati-projects}:/bati-projects
-      # Mount the host folder users should browse at the same absolute path
-      # inside bati-web, so Browse shows and stores real host paths.
-      - ${HOST_WORKSPACE:-${HOME}}:${HOST_WORKSPACE:-${HOME}}
-      # Also mount the launcher folder; Browse starts here by default.
-      - ${PWD}:${PWD}
-      # Extra macOS roots for external drives and /private/tmp paths.
-      - /Volumes:/Volumes
-      - /private:/private
+      # Mount one browsable host folder at a stable Linux path. This works
+      # across Windows, macOS and Linux and avoids mounting the whole machine.
+      - ${HOST_WORKSPACE:-${PWD}}:/host-workspace
     environment:
-      WORKSPACE_DIR: ${BROWSE_ROOT:-${PWD}}
+      WORKSPACE_DIR: ${BROWSE_ROOT:-/host-workspace}
       PROJECTS_DIR: /bati-projects
       PROJECTS_HOST_DIR: ${BATI_PROJECTS_PATH:-${PWD}/bati-projects}
-      # Compatibility for older bati-web images: translate /bati-projects back
-      # to the real host folder when creating BATI tool containers.
-      HOST_MOUNT_DIR: /bati-projects
-      HOST_ROOT_DIR: ${BATI_PROJECTS_PATH:-${PWD}/bati-projects}
-      BATI_IMAGE: mohingudino/bati:multiv2
+      HOST_MOUNT_DIR: /host-workspace
+      HOST_ROOT_DIR: ${HOST_WORKSPACE:-${PWD}}
+      BATI_IMAGE: mohingudino/bati:multiv3
       # Optional: set BATI_PLATFORM=linux/amd64 if the BATI tool image is not
       # available for your native CPU architecture.
       DOCKER_PLATFORM: ${BATI_PLATFORM:-}

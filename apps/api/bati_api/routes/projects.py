@@ -5,8 +5,19 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.status import HTTP_303_SEE_OTHER
 
-from ..services.project_service import ProjectCreateInput, create_gt_project
-from ..services.workspace_service import ensure_workspace_structure
+from ..services.project_service import (
+    ProjectCreateInput,
+    add_gene_copy,
+    add_project_note,
+    create_gt_project,
+    delete_project_note,
+    get_project_metadata,
+    rename_project_gene,
+    run_project_summary,
+)
+from ..services.gt_service import read_gt
+from ..services.run_service import log_project_error
+from ..services.workspace_service import ensure_workspace_structure, resolve_path
 
 templates = Jinja2Templates(directory="templates")
 router = APIRouter()
@@ -225,8 +236,6 @@ def create_project_route(
 
 @router.post("/projects/{project_name}/genes/{gene_name}/copy")
 def add_gene_copy_route(project_name: str, gene_name: str):
-    from ..services.project_service import add_gene_copy
-    from fastapi import HTTPException
     try:
         new_name = add_gene_copy(project_name, gene_name)
         return {"status": "success", "message": f"Created copy: {new_name}", "new_name": new_name}
@@ -234,21 +243,90 @@ def add_gene_copy_route(project_name: str, gene_name: str):
         import traceback
         import logging
         logging.getLogger(__name__).error(traceback.format_exc())
+        log_project_error(
+            project_name,
+            context="projects.add_gene_copy",
+            error=e,
+            details={"gene_name": gene_name},
+        )
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/projects/{project_name}/genes/{gene_name}/rename")
+def rename_gene_route(project_name: str, gene_name: str, new_gene_name: str = Form(...)):
+    try:
+        result = rename_project_gene(project_name, gene_name, new_gene_name)
+        return {"status": "success", **result}
+    except (ValueError, FileNotFoundError, FileExistsError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        import traceback
+        import logging
+        logging.getLogger(__name__).error(traceback.format_exc())
+        log_project_error(
+            project_name,
+            context="projects.rename_gene",
+            error=e,
+            details={"gene_name": gene_name, "new_gene_name": new_gene_name},
+        )
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/projects/{project_name}/notes")
+def add_project_note_route(project_name: str, note_text: str = Form(...)):
+    try:
+        note = add_project_note(project_name, note_text)
+        return {"status": "success", "note": note}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        import traceback
+        import logging
+        logging.getLogger(__name__).error(traceback.format_exc())
+        log_project_error(project_name, context="projects.add_note", error=e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.delete("/projects/{project_name}/notes/{note_id}")
+def delete_project_note_route(project_name: str, note_id: str):
+    try:
+        delete_project_note(project_name, note_id)
+        return {"status": "success"}
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        import traceback
+        import logging
+        logging.getLogger(__name__).error(traceback.format_exc())
+        log_project_error(
+            project_name,
+            context="projects.delete_note",
+            error=e,
+            details={"note_id": note_id},
+        )
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.post("/projects/{project_name}/summary")
 def run_summary_route(project_name: str):
-    from ..services.project_service import run_project_summary
     try:
         result = run_project_summary(project_name)
         if result["status"] == "error":
+            log_project_error(
+                project_name,
+                context="projects.summary",
+                message=result.get("message", "Summary generation failed."),
+                details={"result": result},
+            )
             raise HTTPException(status_code=500, detail=result["message"])
         return result
+    except HTTPException:
+        raise
     except Exception as e:
         import traceback
         import logging
         logging.getLogger(__name__).error(traceback.format_exc())
+        log_project_error(project_name, context="projects.summary", error=e)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -260,8 +338,6 @@ def view_summary_page(request: Request, project_name: str):
 @router.get("/projects/{project_name}/summary/result")
 def get_summary_result(project_name: str):
     import os
-    from ..services.project_service import get_project_metadata, resolve_path
-    from ..services.gt_service import read_gt
 
     try:
         metadata = get_project_metadata(project_name)
@@ -282,5 +358,8 @@ def get_summary_result(project_name: str):
             content = f.read()
             
         return {"status": "success", "content": content, "path": summary_path}
+    except HTTPException:
+        raise
     except Exception as e:
+        log_project_error(project_name, context="projects.summary_result", error=e)
         raise HTTPException(status_code=500, detail=str(e))

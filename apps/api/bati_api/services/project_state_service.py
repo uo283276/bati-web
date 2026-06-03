@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from typing import Any
 
@@ -298,18 +299,244 @@ def get_bgmix_state(project_name: str) -> dict[str, Any]:
     }
 
 
-def is_project_ready_for_bgmix(project_name: str) -> bool:
+def _contig_key(contig_name: str | None) -> str:
+    """Normalize BATI contig labels enough to compare TBN, XML, and UI state."""
+    if not contig_name:
+        return ""
+    value = contig_name.strip().lstrip(">").lstrip("_").strip()
+    return value.split()[0] if value else ""
+
+
+def get_accepted_hit_marks(project_name: str, *, exclude_gene: str | None = None) -> dict[str, dict[int, list[str]]]:
     """
-    Check if a project is ready to run BGmix.
-    
-    A project is ready if at least one gene has been accepted through BSniffer.
+    Return accepted BSniffer hits grouped by normalized contig key.
+
+    BATI's terminal tools may write different textual forms of the same contig
+    header in `.tbn`, XML, and HTML outputs. The web app records the accepted
+    hit indices at acceptance time, so use that state for display annotations.
     """
     data = _ensure_project_state(project_name)
     genes = data.get("genes", {})
-    
-    # Check if at least one gene has "accepted" status
-    for gene_info in genes.values():
-        if isinstance(gene_info, dict) and gene_info.get("status") == "accepted":
-            return True
-    
-    return False
+    marks: dict[str, dict[int, list[str]]] = {}
+
+    for gene_name, gene_info in genes.items():
+        if exclude_gene and gene_name == exclude_gene:
+            continue
+        if not isinstance(gene_info, dict):
+            continue
+        if gene_info.get("status") != "accepted":
+            continue
+
+        contig = _contig_key(gene_info.get("contig_tbn"))
+        hit_indices = gene_info.get("combination_hits")
+        if not contig or not isinstance(hit_indices, list):
+            continue
+
+        for hit_index in hit_indices:
+            if not isinstance(hit_index, int):
+                continue
+            marks.setdefault(contig, {}).setdefault(hit_index, []).append(str(gene_name))
+
+    return marks
+
+
+def _ranges_overlap(a_from: int, a_to: int, b_from: int, b_to: int) -> bool:
+    a_min, a_max = sorted((a_from, a_to))
+    b_min, b_max = sorted((b_from, b_to))
+    return a_min <= b_max and b_min <= a_max
+
+
+def _accepted_exons(project_name: str, *, exclude_gene: str | None = None) -> dict[str, list[dict[str, Any]]]:
+    import xml.etree.ElementTree as ET
+
+    data = _ensure_project_state(project_name)
+    genes = data.get("genes", {})
+    exons: dict[str, list[dict[str, Any]]] = {}
+
+    for gene_name, gene_info in genes.items():
+        if exclude_gene and gene_name == exclude_gene:
+            continue
+        if not isinstance(gene_info, dict) or gene_info.get("status") != "accepted":
+            continue
+
+        xml_path = gene_info.get("xml_path")
+        if not isinstance(xml_path, str) or not os.path.exists(xml_path):
+            continue
+
+        try:
+            root = ET.parse(xml_path).getroot()
+        except ET.ParseError:
+            continue
+
+        for exon in root.findall(".//exon"):
+            contig = _contig_key(exon.findtext("chromosome"))
+            from_text = exon.findtext("template/from")
+            to_text = exon.findtext("template/to")
+            if not contig or not from_text or not to_text:
+                continue
+            try:
+                from_pos = int(from_text.strip())
+                to_pos = int(to_text.strip())
+            except ValueError:
+                continue
+
+            exons.setdefault(contig, []).append({
+                "gene": str(gene_name),
+                "from": from_pos,
+                "to": to_pos,
+            })
+
+    return exons
+
+
+def _coordinate_marks_from_tbn(project_name: str, gene_name: str, tbn_content: str) -> dict[str, dict[int, list[str]]]:
+    exons = _accepted_exons(project_name, exclude_gene=gene_name)
+    marks: dict[str, dict[int, list[str]]] = {}
+    current_contig = ""
+    current_hit: int | None = None
+    current_positions: list[int] = []
+
+    def finalize_hit() -> None:
+        if current_hit is None or not current_contig or not current_positions:
+            return
+        hit_from = min(current_positions)
+        hit_to = max(current_positions)
+        for exon in exons.get(current_contig, []):
+            if _ranges_overlap(hit_from, hit_to, int(exon["from"]), int(exon["to"])):
+                marks.setdefault(current_contig, {}).setdefault(current_hit, []).append(str(exon["gene"]))
+
+    for line in tbn_content.splitlines():
+        if line.startswith(">"):
+            finalize_hit()
+            current_contig = _contig_key(line)
+            current_hit = None
+            current_positions = []
+            continue
+
+        hit_match = re.match(r"^(\d+)\s+(?:<---|--->)", line)
+        if hit_match:
+            finalize_hit()
+            current_hit = int(hit_match.group(1))
+            current_positions = []
+            continue
+
+        subject_match = re.match(r"^Sbjct\s+(\d+)\s+.*\s+(\d+)\s*$", line)
+        if subject_match:
+            current_positions.extend([int(subject_match.group(1)), int(subject_match.group(2))])
+
+    finalize_hit()
+    return marks
+
+
+def annotate_tbn_used_hits(project_name: str, gene_name: str, tbn_content: str) -> str:
+    """Render web-side `*gene*` used-hit markers into a BSniffer TBN view."""
+    marks = get_accepted_hit_marks(project_name, exclude_gene=gene_name)
+    coordinate_marks = _coordinate_marks_from_tbn(project_name, gene_name, tbn_content)
+    if not marks and not coordinate_marks:
+        return tbn_content
+
+    current_contig = ""
+    annotated_lines: list[str] = []
+
+    for line in tbn_content.splitlines(keepends=True):
+        newline = ""
+        body = line
+        if body.endswith("\r\n"):
+            body, newline = body[:-2], "\r\n"
+        elif body.endswith("\n"):
+            body, newline = body[:-1], "\n"
+
+        if body.startswith(">"):
+            current_contig = _contig_key(body)
+            annotated_lines.append(line)
+            continue
+
+        hit_match = re.match(r"^(\d+)(\s+(?:<---|--->))(\s*)(.*)$", body)
+        if not hit_match or not current_contig:
+            annotated_lines.append(line)
+            continue
+
+        hit_index = int(hit_match.group(1))
+        used_genes = []
+        used_genes.extend(marks.get(current_contig, {}).get(hit_index, []))
+        used_genes.extend(coordinate_marks.get(current_contig, {}).get(hit_index, []))
+        if not used_genes:
+            annotated_lines.append(line)
+            continue
+
+        existing = hit_match.group(4)
+        if "*" in existing:
+            annotated_lines.append(line)
+            continue
+
+        label = "*{}*".format(",".join(sorted(set(used_genes))))
+        annotated_lines.append(
+            f"{hit_match.group(1)}{hit_match.group(2)} {label}{newline}"
+        )
+
+    return "".join(annotated_lines)
+
+
+def annotate_bgmix_html(project_name: str, html: str) -> str:
+    """Highlight accepted hits in BGmix HTML using the web app's BSniffer state."""
+    marks = get_accepted_hit_marks(project_name)
+    exons = _accepted_exons(project_name)
+    if not marks and not exons:
+        return html
+
+    if ".bati-used-label" not in html:
+        html = html.replace(
+            "  .exon{\n    background-color: #ffff88;\n  }",
+            "  .exon{\n    background-color: #ffff88;\n  }\n"
+            "  .bati-used-label{\n"
+            "    color: #8a5a00;\n"
+            "    font-weight: bold;\n"
+            "  }",
+        )
+
+    def coordinate_used_genes(contig_key: str, block: str) -> list[str]:
+        positions: list[int] = []
+        for subject_match in re.finditer(r"Sbjct(?:&nbsp;|\s)+(\d+).*?(?:&nbsp;|\s)+(\d+)<br\s*/?>", block):
+            positions.extend([int(subject_match.group(1)), int(subject_match.group(2))])
+        if not positions:
+            return []
+
+        hit_from = min(positions)
+        hit_to = max(positions)
+        genes: list[str] = []
+        for exon in exons.get(contig_key, []):
+            if _ranges_overlap(hit_from, hit_to, int(exon["from"]), int(exon["to"])):
+                genes.append(str(exon["gene"]))
+        return genes
+
+    def annotate_div(match: re.Match[str]) -> str:
+        prefix = match.group(1)
+        hit_index = int(match.group(2))
+        contig_key = _contig_key(match.group(3))
+        opener = match.group(5)
+        block = match.group(6)
+        suffix = match.group(7)
+
+        used_genes = []
+        used_genes.extend(marks.get(contig_key, {}).get(hit_index, []))
+        used_genes.extend(coordinate_used_genes(contig_key, block))
+        if not used_genes:
+            return match.group(0)
+
+        label = ", ".join(sorted(set(used_genes)))
+        if "bati-used-label" in block:
+            updated_block = block
+        else:
+            updated_block = re.sub(
+                r"(<br\s*/?>)",
+                f' <span class="bati-used-label">used: {label}</span> \\1',
+                block,
+                count=1,
+            )
+        return f'{prefix}exon"{opener}{updated_block}{suffix}'
+
+    pattern = re.compile(
+        r'(<div id="h_(\d+)([^"]+)" class=")(free|exon)(">)(.*?)(</div>)',
+        re.DOTALL,
+    )
+    return pattern.sub(annotate_div, html)

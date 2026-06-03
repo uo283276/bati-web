@@ -1757,6 +1757,7 @@ sub initVS {
     get_gene($hash);
   }
   getfromto( $hash, $CONTIG_OVERHANG );
+  $hash->{'contig'}{'chr'} = resolve_chromosome_name($hash->{'contig'}{'chr'});
   $hash->{'strand'} =
     ( $hash->{'contig'}{'from'} < $hash->{'contig'}{'to'} ) ? 1 : -1;
   sort_exons($hash);
@@ -2441,6 +2442,33 @@ sub bl2seq {
   return $result;
 }
 
+sub resolve_chromosome_name {
+  my $chr = shift;
+  return $chr unless ($s && $chr);
+  $chr =~ s/^>//;
+  $chr =~ s/^\s+//;
+  $chr =~ s/\s+$//;
+  return $chr if ($s->chrlen($chr));
+  my $token = $chr;
+  $token =~ s/\s.*$//;
+  return $token if ($token && $s->chrlen($token));
+  my $dbpath = $settings{'dbpath'};
+  if ($dbpath && -e $dbpath && open(my $fh, '<', $dbpath)) {
+    while (my $line = <$fh>) {
+      next unless ($line =~ /^>(.+)/);
+      my $header = $1;
+      $header =~ s/\s+$//;
+      if (index($header, $chr) == 0 || ($token && index($header, $token) == 0)) {
+        close($fh);
+        return $header if ($s->chrlen($header));
+        return $header;
+      }
+    }
+    close($fh);
+  }
+  return $chr;
+}
+
 sub get_gene {
 
   # Gets all of the previously stored information about the gene
@@ -2485,6 +2513,8 @@ sub get_gene {
         $temp->{'strand'} = 1;
       }
       my $c = $temp->{'chromosome'};
+      $c = resolve_chromosome_name($c);
+      $temp->{'chromosome'} = $c;
       my $f = $temp->{'from'};
       my $t = $temp->{'to'};
       $temp->{'seq'} =$s->get_region($c, $f, $t);

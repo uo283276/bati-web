@@ -16,10 +16,16 @@ from __future__ import annotations
 import os
 import subprocess
 import hashlib
+import re
 from typing import Optional
 
 from ..settings import get_settings
-from .workspace_service import ensure_workspace_structure, get_workspace_paths, to_docker_host_path
+from .workspace_service import (
+    ensure_workspace_structure,
+    get_workspace_paths,
+    to_container_accessible_path,
+    to_docker_host_path,
+)
 
 
 def get_bati_container_name(workspace_root: Optional[str] = None) -> str:
@@ -30,7 +36,7 @@ def get_bati_container_name(workspace_root: Optional[str] = None) -> str:
     if workspace_root is None:
         workspace = os.path.abspath(get_settings().workspace_dir)
     else:
-        workspace = os.path.abspath(workspace_root)
+        workspace = to_container_accessible_path(workspace_root)
     
     digest = hashlib.sha1(workspace.encode("utf-8")).hexdigest()[:10]
     return f"bati-web-session-{digest}"
@@ -102,7 +108,7 @@ def _container_matches_config(
     if not info:
         return False
 
-    expected_workspace = os.path.abspath(workspace_root)
+    expected_workspace = to_container_accessible_path(workspace_root)
     expected_projects = os.path.abspath(get_workspace_paths().projects)
     expected_workdir = "/home/test/workspace"
     expected_project_workspace = "/home/test/project-workspace"
@@ -114,7 +120,7 @@ def _container_matches_config(
 
     mounts = info.get("Mounts") or []
     mount_map = {
-        mount.get("Destination"): os.path.abspath(mount.get("Source", ""))
+        mount.get("Destination"): mount.get("Source", "")
         for mount in mounts
         if mount.get("Destination") and mount.get("Source")
     }
@@ -141,7 +147,13 @@ def _external_mount_destination(mount_key: str) -> str:
         return f"/home/test/bati-projects/{normalized.removeprefix('projects/')}"
     if "/" in normalized:
         return f"/home/test/project-workspace/{normalized}"
+    if not re.fullmatch(r"[0-9a-f]{8}", normalized):
+        return f"/home/test/project-workspace/{normalized}"
     return f"/home/test/external/{normalized}"
+
+
+def _bind_mount_args(source: str, target: str) -> list[str]:
+    return ["--mount", f"type=bind,source={source},target={target}"]
 
 
 def ensure_bati_container(
@@ -180,7 +192,7 @@ def ensure_bati_container(
         paths = ensure_workspace_structure()
         ws_root = paths.root
     else:
-        ws_root = os.path.abspath(workspace_root)
+        ws_root = to_container_accessible_path(workspace_root)
         os.makedirs(ws_root, exist_ok=True)
 
     if _container_exists(name) and not _container_matches_config(name, ws_root, external_mounts):
@@ -216,15 +228,15 @@ def ensure_bati_container(
     # apply the parent workspace mount after child mounts, hiding projects/.
     # Instead mount sources elsewhere and build /home/test/workspace from
     # symlinks inside the container.
-    cmd.extend(["-v", f"{to_docker_host_path(ws_root)}:/home/test/project-workspace"])
-    cmd.extend(["-v", f"{to_docker_host_path(projects_dir)}:/home/test/bati-projects"])
+    cmd.extend(_bind_mount_args(to_docker_host_path(ws_root), "/home/test/project-workspace"))
+    cmd.extend(_bind_mount_args(to_docker_host_path(projects_dir), "/home/test/bati-projects"))
     
     # Mount external folders if provided
     if external_mounts:
         for mount_key, external_path in external_mounts.items():
             external_abs = to_docker_host_path(external_path)
             destination = _external_mount_destination(mount_key)
-            cmd.extend(["-v", f"{external_abs}:{destination}"])
+            cmd.extend(_bind_mount_args(external_abs, destination))
     
     # Set working directory and container image
     cmd.extend([

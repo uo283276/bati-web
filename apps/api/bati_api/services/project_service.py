@@ -28,6 +28,7 @@ import json
 import os
 import re
 import shutil
+import uuid
 from datetime import datetime, timezone
 from dataclasses import dataclass
 
@@ -37,6 +38,7 @@ from .workspace_service import (
     cleanup_external_mount_symlinks,
     resolve_path,
     to_container_accessible_path,
+    to_user_visible_path,
 )
 
 PROJECT_REGISTRY_FILENAME = "index.json"
@@ -64,12 +66,19 @@ def validate_project_name(name: str) -> str:
     return name
 
 
+def validate_gene_name(name: str) -> str:
+    name = name.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", name):
+        raise ValueError("Invalid gene name. Use letters, numbers, _, ., - (max 128).")
+    return name
+
+
 def validate_workspace_root(workspace_root: str) -> str:
     """Validate that workspace_root is an absolute path and exists."""
-    path = os.path.abspath(workspace_root)
-    if not os.path.isdir(to_container_accessible_path(path)):
+    accessible_path = to_container_accessible_path(workspace_root)
+    if not os.path.isdir(accessible_path):
         raise ValueError(f"workspace_root must be an existing directory: {workspace_root}")
-    return path
+    return to_user_visible_path(accessible_path)
 
 
 def get_project_registry_path() -> str:
@@ -126,7 +135,7 @@ def _project_record(
     now = _now_iso()
     return {
         "name": validate_project_name(name),
-        "workspace_root": os.path.abspath(workspace_root),
+        "workspace_root": to_user_visible_path(to_container_accessible_path(workspace_root)),
         "gt_path": os.path.abspath(gt_path),
         "metadata_path": os.path.abspath(metadata_path),
         "state_path": os.path.abspath(state_path),
@@ -153,13 +162,20 @@ def _remove_project_from_registry(project_name: str) -> None:
     _write_project_registry(registry)
 
 
+def _record_gt_exists(record: dict) -> bool:
+    gt_path = record.get("gt_path")
+    return isinstance(gt_path, str) and os.path.exists(gt_path)
+
+
 def get_project_record(project_name: str) -> dict[str, str] | None:
     """Return registry data for a project, migrating legacy files if needed."""
     name = validate_project_name(project_name)
     registry = _read_project_registry()
     record = registry.get("projects", {}).get(name)
     if isinstance(record, dict) and record.get("gt_path"):
-        return record
+        if _record_gt_exists(record):
+            return record
+        _remove_project_from_registry(name)
 
     return _migrate_legacy_project_to_registry(name)
 
@@ -174,9 +190,18 @@ def list_gt_projects() -> list[str]:
     project_names: set[str] = set()
     registry = _read_project_registry()
 
-    for name, record in registry.get("projects", {}).items():
-        if isinstance(record, dict) and record.get("gt_path") and os.path.exists(record["gt_path"]):
+    registry_changed = False
+    projects = registry.setdefault("projects", {})
+
+    for name, record in list(projects.items()):
+        if isinstance(record, dict) and _record_gt_exists(record):
             project_names.add(validate_project_name(name))
+        else:
+            projects.pop(name, None)
+            registry_changed = True
+
+    if registry_changed:
+        _write_project_registry(registry)
 
     paths = ensure_workspace_structure()
     for filename in os.listdir(paths.projects):
@@ -223,14 +248,15 @@ def _migrate_legacy_project_to_registry(project_name: str) -> dict[str, str] | N
 
     workspace_root = metadata.get("workspace_root")
     if isinstance(workspace_root, str) and workspace_root:
-        workspace_root = os.path.abspath(workspace_root)
+        workspace_root = to_user_visible_path(to_container_accessible_path(workspace_root))
     else:
         workspace_root = paths.root
 
     actual_projects_dir = paths.projects
     actual_gt = os.path.join(actual_projects_dir, f"{name}.gt")
 
-    legacy_workspace_gt = os.path.join(workspace_root, "projects", f"{name}.gt")
+    workspace_root_accessible = to_container_accessible_path(workspace_root)
+    legacy_workspace_gt = os.path.join(workspace_root_accessible, "projects", f"{name}.gt")
     indexed_gt = os.path.join(paths.projects, f"{name}.gt")
     if not os.path.exists(actual_gt) and os.path.exists(legacy_workspace_gt):
         actual_gt = legacy_workspace_gt
@@ -284,7 +310,8 @@ def get_project_gt_path(project_name: str) -> str:
     if metadata:
         workspace_root = metadata.get("workspace_root")
         if isinstance(workspace_root, str) and workspace_root:
-            actual_path = os.path.join(os.path.abspath(workspace_root), "projects", f"{name}.gt")
+            workspace_root_accessible = to_container_accessible_path(workspace_root)
+            actual_path = os.path.join(workspace_root_accessible, "projects", f"{name}.gt")
             if os.path.exists(actual_path):
                 return actual_path
 
@@ -327,6 +354,235 @@ def get_project_metadata(project_name: str) -> dict:
     
     with open(meta_path, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+def _write_project_metadata(project_name: str, metadata: dict) -> None:
+    """Persist the project sidecar JSON next to the registry-owned `.gt` file."""
+    meta_path = get_project_metadata_path(project_name)
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(metadata, f, indent=2)
+        f.write("\n")
+
+
+def list_project_notes(project_name: str) -> list[dict[str, str]]:
+    """Return sanitized sticky-note metadata for the project dashboard."""
+    metadata = get_project_metadata(project_name)
+    notes = metadata.get("project_notes", [])
+    if not isinstance(notes, list):
+        return []
+
+    clean_notes = []
+    for note in notes:
+        if not isinstance(note, dict):
+            continue
+        note_id = note.get("id")
+        text = note.get("text")
+        if isinstance(note_id, str) and isinstance(text, str):
+            clean_notes.append({
+                "id": note_id,
+                "text": text,
+                "created_at": str(note.get("created_at", "")),
+                "updated_at": str(note.get("updated_at", "")),
+            })
+    return clean_notes
+
+
+def add_project_note(project_name: str, text: str) -> dict[str, str]:
+    """Append a short user note to the project metadata sidecar."""
+    text = text.strip()
+    if not text:
+        raise ValueError("Note cannot be empty.")
+    if len(text) > 1000:
+        raise ValueError("Note is too long. Keep notes under 1000 characters.")
+
+    metadata = get_project_metadata(project_name)
+    notes = list_project_notes(project_name)
+    now = _now_iso()
+    note = {
+        "id": uuid.uuid4().hex[:12],
+        "text": text,
+        "created_at": now,
+        "updated_at": now,
+    }
+    notes.append(note)
+    metadata["project_notes"] = notes
+    _write_project_metadata(project_name, metadata)
+    return note
+
+
+def delete_project_note(project_name: str, note_id: str) -> None:
+    """Remove a project note by id, raising KeyError if the note is unknown."""
+    metadata = get_project_metadata(project_name)
+    notes = list_project_notes(project_name)
+    remaining = [note for note in notes if note.get("id") != note_id]
+    if len(remaining) == len(notes):
+        raise KeyError(f"Note not found: {note_id}")
+    metadata["project_notes"] = remaining
+    _write_project_metadata(project_name, metadata)
+
+
+def _replace_gene_text(path: str, old_gene_name: str, new_gene_name: str) -> None:
+    """Replace a gene label inside small BATI text outputs."""
+    if not os.path.exists(path) or os.path.isdir(path):
+        return
+
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            content = f.read()
+    except OSError:
+        return
+
+    if new_gene_name.startswith(old_gene_name):
+        suffix = re.escape(new_gene_name[len(old_gene_name):])
+        updated = re.sub(
+            rf"{re.escape(old_gene_name)}(?!{suffix})",
+            new_gene_name,
+            content,
+        )
+    else:
+        updated = content.replace(old_gene_name, new_gene_name)
+    if updated == content:
+        return
+
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(updated)
+
+
+def _rename_if_present(src: str, dst: str) -> bool:
+    if not os.path.exists(src):
+        return False
+    if os.path.exists(dst):
+        raise FileExistsError(f"Cannot rename {src}; destination already exists: {dst}")
+    os.rename(src, dst)
+    return True
+
+
+def _rewrite_gene_paths(value, old_gene_name: str, new_gene_name: str):
+    if isinstance(value, str):
+        if new_gene_name in value:
+            return value
+        return value.replace(old_gene_name, new_gene_name)
+    if isinstance(value, list):
+        return [_rewrite_gene_paths(item, old_gene_name, new_gene_name) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _rewrite_gene_paths(item, old_gene_name, new_gene_name)
+            for key, item in value.items()
+        }
+    return value
+
+
+def _renamed_gene_filename(filename: str, old_gene_name: str, new_gene_name: str) -> str:
+    if filename.startswith(new_gene_name):
+        return filename
+    if filename.startswith(old_gene_name):
+        return f"{new_gene_name}{filename[len(old_gene_name):]}"
+    return filename
+
+
+def rename_project_gene(project_name: str, old_gene_name: str, new_gene_name: str) -> dict[str, str]:
+    """
+    Rename a gene across BATI inputs, generated outputs and web workflow state.
+
+    The function also repairs a common manual partial rename where the result
+    folder was renamed but the files inside it still use the old gene name.
+    """
+    name = validate_project_name(project_name)
+    old_gene = validate_gene_name(old_gene_name)
+    new_gene = validate_gene_name(new_gene_name)
+    if old_gene == new_gene:
+        raise ValueError("The new gene name is the same as the current name.")
+
+    from .gt_service import read_gt
+
+    gt = read_gt(name)
+    metadata = get_project_metadata(name)
+    workspace_root = metadata.get("workspace_root")
+
+    tbn_dir = resolve_path(gt["tbnpath"], workspace_root=workspace_root)
+    prots_dir = resolve_path(gt["ppath"], workspace_root=workspace_root)
+    results_dir = resolve_path(gt["basepath"], workspace_root=workspace_root)
+    aa_ext = gt.get("aa_ext", "aa")
+    nt_ext = gt.get("nt_ext", "nt")
+    nucs_dir = resolve_path(gt.get("npath", ""), workspace_root=workspace_root) if gt.get("npath") else ""
+
+    old_tbn = os.path.join(tbn_dir, f"{old_gene}.tbn")
+    new_tbn = os.path.join(tbn_dir, f"{new_gene}.tbn")
+    old_prot = os.path.join(prots_dir, f"{old_gene}.{aa_ext}")
+    new_prot = os.path.join(prots_dir, f"{new_gene}.{aa_ext}")
+    old_nuc = os.path.join(nucs_dir, f"{old_gene}.{nt_ext}") if nucs_dir else ""
+    new_nuc = os.path.join(nucs_dir, f"{new_gene}.{nt_ext}") if nucs_dir else ""
+
+    old_result_dir = os.path.join(results_dir, old_gene)
+    new_result_dir = os.path.join(results_dir, new_gene)
+
+    if not any(os.path.exists(path) for path in (old_tbn, old_prot, old_result_dir, new_result_dir)):
+        raise FileNotFoundError(f"Gene '{old_gene}' was not found in project '{name}'.")
+    if os.path.exists(new_tbn) or os.path.exists(new_prot) or (new_nuc and os.path.exists(new_nuc)):
+        raise FileExistsError(f"Gene '{new_gene}' already exists in project inputs.")
+    if os.path.exists(new_result_dir) and os.path.exists(old_result_dir):
+        raise FileExistsError(f"Both old and new result folders exist for '{old_gene}' and '{new_gene}'.")
+
+    _rename_if_present(old_tbn, new_tbn)
+    _rename_if_present(old_prot, new_prot)
+    if old_nuc and new_nuc:
+        _rename_if_present(old_nuc, new_nuc)
+    if os.path.exists(old_result_dir):
+        _rename_if_present(old_result_dir, new_result_dir)
+
+    active_result_dir = new_result_dir if os.path.exists(new_result_dir) else old_result_dir
+    for folder in (tbn_dir, prots_dir, nucs_dir, active_result_dir):
+        if not folder or not os.path.isdir(folder):
+            continue
+        for root, _, filenames in os.walk(folder):
+            for filename in filenames:
+                old_path = os.path.join(root, filename)
+                new_filename = _renamed_gene_filename(filename, old_gene, new_gene)
+                new_path = os.path.join(root, new_filename)
+                if new_path != old_path:
+                    if os.path.exists(new_path):
+                        raise FileExistsError(f"Cannot rename {old_path}; destination already exists: {new_path}")
+                    os.rename(old_path, new_path)
+                    old_path = new_path
+                _replace_gene_text(old_path, old_gene, new_gene)
+
+    # Rename used-hit labels in other TBN/result files so downstream BGmix
+    # annotations continue to point to the renamed accepted gene.
+    for folder in (tbn_dir, results_dir):
+        if not os.path.isdir(folder):
+            continue
+        for root, _, filenames in os.walk(folder):
+            for filename in filenames:
+                if filename.endswith((".tbn", ".txt", ".html", ".xml", ".gff", ".seq", f".{aa_ext}")):
+                    _replace_gene_text(os.path.join(root, filename), old_gene, new_gene)
+
+    state_path = get_project_state_file_path(name)
+    if os.path.exists(state_path):
+        with open(state_path, "r", encoding="utf-8") as f:
+            state = json.load(f)
+        genes = state.setdefault("genes", {})
+        if old_gene in genes:
+            if new_gene in genes:
+                raise FileExistsError(f"Gene '{new_gene}' already exists in project state.")
+            genes[new_gene] = _rewrite_gene_paths(genes.pop(old_gene), old_gene, new_gene)
+        else:
+            state = _rewrite_gene_paths(state, old_gene, new_gene)
+        with open(state_path, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=2)
+            f.write("\n")
+
+    duplicate_genes = metadata.get("duplicate_genes")
+    if isinstance(duplicate_genes, dict) and old_gene in duplicate_genes:
+        duplicate_genes[new_gene] = duplicate_genes.pop(old_gene)
+        metadata["duplicate_genes"] = duplicate_genes
+        _write_project_metadata(name, metadata)
+
+    return {
+        "project_name": name,
+        "old_gene_name": old_gene,
+        "new_gene_name": new_gene,
+        "results_dir": active_result_dir,
+    }
 
 
 def _ensure_initial_project_state(project_name: str) -> str:
@@ -619,9 +875,6 @@ def run_project_summary(project_name: str) -> dict:
     # summary.pl expects the project file path. 
     # to_container_path expects a path relative to workspace_root.
     try:
-        # Ensure summary.pl is in the container
-        ensure_patched_summary(metadata)
-        
         rel_gt = os.path.join("projects", os.path.basename(gt_path))
         container_gt_path = to_container_path(rel_gt, workspace_root)
         
@@ -630,6 +883,11 @@ def run_project_summary(project_name: str) -> dict:
             workspace_root,
             metadata.get("external_links") or None,
         )
+        cmd_base = _docker_exec_base_cmd(metadata)
+        # Copy summary.pl after resolving the final container command, and copy
+        # it into that exact container. Dynamic management can recreate stale
+        # containers while building cmd_base.
+        ensure_patched_summary(metadata, container_name=cmd_base[-1])
     except Exception as e:
         import logging
         import traceback
@@ -641,10 +899,10 @@ def run_project_summary(project_name: str) -> dict:
     quoted_gt = shlex.quote(container_gt_path)
     quoted_results = shlex.quote(container_results_dir)
     quoted_summary_path = shlex.quote(container_summary_path)
-    cmd = _docker_exec_base_cmd(metadata) + [
+    cmd = cmd_base + [
         "sh", "-lc",
         (
-            f"summary.pl {quoted_gt} && "
+            f"perl /tmp/bati-summary.pl {quoted_gt} && "
             f"mkdir -p {quoted_results} && "
             f"mv -f summary.txt {quoted_summary_path} && "
             f"chmod 666 {quoted_summary_path}"

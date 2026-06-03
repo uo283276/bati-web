@@ -17,7 +17,14 @@ from ..services.bati_runner import (
 )
 from ..services.gt_service import read_gt
 from ..services.project_service import get_project_metadata
-from ..services.project_state_service import mark_gene_skipped, mark_gene_no_hits, record_bsniffer_acceptance, get_all_bsniffer_genes
+from ..services.project_state_service import (
+    annotate_tbn_used_hits,
+    get_all_bsniffer_genes,
+    mark_gene_no_hits,
+    mark_gene_skipped,
+    record_bsniffer_acceptance,
+)
+from ..services.run_service import log_project_error
 from ..services.workspace_service import resolve_path
 from ..settings import get_settings
 
@@ -79,7 +86,8 @@ def _get_bsniffer_gene_tbn_path(project_name: str, gene_name: str) -> str:
 
     try:
         project_metadata = get_project_metadata(project_name)
-    except Exception:
+    except Exception as exc:
+        log_project_error(project_name, context="bsniffer.gene_tbn_path_metadata", error=exc)
         project_metadata = {}
 
     workspace_root = project_metadata.get("workspace_root")
@@ -114,6 +122,7 @@ def _build_bsniffer_view_context(project_name: str, session_id: str, stdout: str
         tbn_content = f"TBN file not found: {tbn_path}"
     else:
         tbn_content = _read_text_file(tbn_path)
+        tbn_content = annotate_tbn_used_hits(project_name, gene_name, tbn_content)
 
     all_genes = get_all_bsniffer_genes(project_name)
 
@@ -156,7 +165,8 @@ def _bsniffer_load_impl(gt_filename: str, msg: str | None = None):
 
     try:
         project_metadata = get_project_metadata(project_name)
-    except Exception:
+    except Exception as exc:
+        log_project_error(project_name, context="bsniffer.load_metadata", error=exc)
         project_metadata = None
 
     try:
@@ -175,6 +185,12 @@ def _bsniffer_load_impl(gt_filename: str, msg: str | None = None):
             )
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
+        log_project_error(
+            project_name,
+            context="bsniffer.load",
+            error=e,
+            details={"gene": first_pending},
+        )
         raise HTTPException(status_code=500, detail=f"BSniffer execution error: {e}")
 
     url_base = f"/projects/{project_name}/bsniffer/view?session_id={session_id}"
@@ -205,7 +221,8 @@ def bsniffer_load_gene(gt_filename: str, gene_name: str = Form(...)):
 
     try:
         project_metadata = get_project_metadata(project_name)
-    except Exception:
+    except Exception as exc:
+        log_project_error(project_name, context="bsniffer.load_gene_metadata", error=exc)
         project_metadata = None
 
     try:
@@ -218,6 +235,12 @@ def bsniffer_load_gene(gt_filename: str, gene_name: str = Form(...)):
             )
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
+        log_project_error(
+            project_name,
+            context="bsniffer.load_gene",
+            error=e,
+            details={"gene": gene_name},
+        )
         raise HTTPException(status_code=500, detail=f"BSniffer execution error for gene '{gene_name}': {e}")
 
     return RedirectResponse(
@@ -235,7 +258,13 @@ def bsniffer_view(request: Request, project_name: str, session_id: str, msg: str
 
     try:
         refresh_bsniffer_session_output(session_id, timeout_s=1.0)
-    except Exception:
+    except Exception as exc:
+        log_project_error(
+            project_name,
+            context="bsniffer.view_refresh",
+            error=exc,
+            details={"session_id": session_id},
+        )
         pass
 
     session = get_bsniffer_session(session_id)
@@ -264,7 +293,13 @@ def bsniffer_state(project_name: str, session_id: str):
 
     try:
         refresh_bsniffer_session_output(session_id, timeout_s=1.0)
-    except Exception:
+    except Exception as exc:
+        log_project_error(
+            project_name,
+            context="bsniffer.state_refresh",
+            error=exc,
+            details={"session_id": session_id},
+        )
         pass
 
     session = get_bsniffer_session(session_id)
@@ -352,6 +387,12 @@ def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str =
 
             mark_gene_skipped(project_name, gene_name_before)
     except Exception as e:
+        log_project_error(
+            project_name,
+            context="bsniffer.action",
+            error=e,
+            details={"session_id": session_id, "action": action},
+        )
         raise HTTPException(status_code=500, detail=f"BSniffer action execution error: {e}")
 
     try:

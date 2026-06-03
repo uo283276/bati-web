@@ -10,13 +10,32 @@
   const msgEl = document.getElementById('gt-messages');
   const seqContainer = document.getElementById('sequence-container');
   const modeIndicator = document.getElementById('mode-indicator');
-  const posDisplay = document.getElementById('position-display');
+  const aaExtensionDisplay = document.getElementById('aa-extension-display');
+  const aaGuideToggle = document.getElementById('aa-guide-toggle');
 
   let currentState = null;
   let showOtherFrames = false;
   let isExiting = false;
   let saveTimeout = null;
   let isColorblindMode = false;
+  let showAAGuide = localStorage.getItem('bati.showAAGuide') === 'true';
+
+  function applyAAGuideVisibility() {
+    if (!aaExtensionDisplay || !aaGuideToggle) return;
+    aaExtensionDisplay.classList.toggle('hidden', !showAAGuide);
+    aaGuideToggle.className = showAAGuide
+      ? 'text-[11px] font-bold tracking-wide uppercase px-3 py-1 bg-emerald-900/40 hover:bg-emerald-900/60 text-emerald-300 rounded-md border border-emerald-700 transition'
+      : 'text-[11px] font-bold tracking-wide uppercase px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md border border-slate-700 transition';
+  }
+
+  function toggleAAGuide() {
+    showAAGuide = !showAAGuide;
+    localStorage.setItem('bati.showAAGuide', showAAGuide ? 'true' : 'false');
+    applyAAGuideVisibility();
+    updateAAGuide();
+  }
+
+  window.toggleAAGuide = toggleAAGuide;
 
   function toggleColorblindMode() {
     isColorblindMode = !isColorblindMode;
@@ -132,9 +151,164 @@
     return hit.query_from + (qAAs - 1);
   }
 
+  function buildHitProjection(hit) {
+    if (!hit || hit.query_from == null || hit.query_to == null) return null;
+
+    // Build an ordered map from subject codon starts to query AA positions.
+    // Alignment gaps make this safer than assuming every three nucleotides map
+    // linearly to the next query residue.
+    const qSeq = hit.query_seq || '';
+    const tSeq = hit.template_seq || '';
+    const firstQuery = Number(hit.query_from);
+    const queryStep = Number(hit.query_to) >= firstQuery ? 1 : -1;
+    const codons = [];
+
+    if (tSeq) {
+      let ntCount = 0;
+      let qOffset = 0;
+      for (let c = 0; c < tSeq.length; c++) {
+        const qChar = qSeq[c] || '';
+        if (qChar && qChar !== '-') qOffset++;
+        if (tSeq[c] !== '-') {
+          codons.push({
+            internalStart: hit.from + ntCount,
+            queryAA: firstQuery + queryStep * Math.max(qOffset - 1, 0),
+          });
+          ntCount += 3;
+        }
+      }
+    }
+
+    if (codons.length === 0) {
+      const start = Math.min(hit.from, hit.to);
+      const end = Math.max(hit.from, hit.to);
+      for (let pos = start; pos <= end; pos += 3) {
+        codons.push({
+          internalStart: pos,
+          queryAA: firstQuery + queryStep * Math.floor((pos - start) / 3),
+        });
+      }
+    }
+
+    if (codons.length === 0) return null;
+    codons.sort((a, b) => a.internalStart - b.internalStart);
+    return { hit, codons, queryStep };
+  }
+
+  function projectQueryAA(hit, internalPos) {
+    if (!hit || hit.query_from == null) return null;
+
+    const projection = buildHitProjection(hit);
+    if (!projection) return null;
+
+    const { codons, queryStep } = projection;
+    const frameOffset = ((internalPos - codons[0].internalStart) % 3 + 3) % 3;
+
+    for (const codon of codons) {
+      if (internalPos >= codon.internalStart && internalPos < codon.internalStart + 3) {
+        return {
+          aa: codon.queryAA,
+          direct: internalPos >= hit.from && internalPos <= hit.to,
+          frameOffset,
+          hit,
+        };
+      }
+    }
+
+    const before = internalPos < codons[0].internalStart;
+    const anchor = before ? codons[0] : codons[codons.length - 1];
+    const deltaAA = Math.trunc((internalPos - anchor.internalStart) / 3);
+    // Outside the aligned hit we keep the local reading frame and extrapolate
+    // from the closest known codon, which is what helps when extending exons.
+    return {
+      aa: anchor.queryAA + queryStep * deltaAA,
+      direct: false,
+      frameOffset,
+      hit,
+    };
+  }
+
+  function findBestAAProjection(internalPos) {
+    const hits = currentState?.tblastn_hits || [];
+    let best = null;
+
+    // Prefer the hit covering the cursor/exon boundary; otherwise use the
+    // nearest hit as the projection anchor.
+    for (const hit of hits) {
+      if (hit.query_from == null || hit.query_to == null) continue;
+      const projected = projectQueryAA(hit, internalPos);
+      if (!projected) continue;
+
+      const inHit = internalPos >= hit.from && internalPos <= hit.to;
+      const distance = inHit ? 0 : Math.min(Math.abs(internalPos - hit.from), Math.abs(internalPos - hit.to));
+      const score = distance;
+
+      if (!best || score < best.score) {
+        best = { ...projected, distance, score };
+      }
+    }
+
+    return best;
+  }
+
+  function formatAAProjection(projection) {
+    if (!projection) return 'AA: n/a';
+    const source = projection.direct ? 'AA' : 'proj AA';
+    const frame = projection.frameOffset === 0 ? '' : ` frame +${projection.frameOffset}`;
+    const queryLength = Number(currentState?.query_length);
+    const outside = queryLength && (projection.aa < 1 || projection.aa > queryLength)
+      ? ` outside 1-${queryLength}`
+      : '';
+    return `${source} ~${projection.aa}${frame}${outside}`;
+  }
+
+  function activeExon() {
+    const exons = currentState?.exons || [];
+    const idx = currentState?.current_exon;
+    if (idx !== undefined && idx !== null && idx !== -1) {
+      const selected = exons.find(ex => String(ex.index) === String(idx));
+      if (selected) return selected;
+    }
+    const cpos = currentState?.current_position;
+    return exons.find(ex => cpos >= Math.min(ex.from, ex.to) && cpos <= Math.max(ex.from, ex.to)) || null;
+  }
+
+  function updateAAGuide(hoverInternal = null) {
+    if (!aaExtensionDisplay) return;
+    if (!currentState) {
+      aaExtensionDisplay.textContent = 'AA guide waiting for state';
+      aaExtensionDisplay.title = 'Projected query amino acid at the cursor and current exon boundaries';
+      return;
+    }
+
+    const exon = activeExon();
+    const cursor = hoverInternal ?? currentState.current_position;
+    const cursorProjection = findBestAAProjection(cursor);
+    const hitCount = (currentState.tblastn_hits || []).filter(hit => hit.query_from != null && hit.query_to != null).length;
+    const cursorLabel = cursor !== undefined && cursor !== null ? `Cursor ${realpos(cursor)}` : 'Cursor n/a';
+    const lines = [`${cursorLabel} ${formatAAProjection(cursorProjection)}`];
+
+    if (exon) {
+      const fivePrime = findBestAAProjection(exon.from);
+      const threePrime = findBestAAProjection(exon.to);
+      lines.push(`5' ${realpos(exon.from)} -> ${formatAAProjection(fivePrime)}`);
+      lines.push(`3' ${realpos(exon.to)} -> ${formatAAProjection(threePrime)}`);
+    } else {
+      lines.push('No active exon selected.');
+    }
+
+    if (!hitCount) {
+      lines.push('No TBlastN query coordinates in this view.');
+    }
+
+    const guideText = lines.join(' | ');
+    aaExtensionDisplay.textContent = guideText;
+    aaExtensionDisplay.title = guideText;
+  }
+
   // ===== Session lifecycle =====
   async function startSession() {
-    loader.classList.remove('hidden');
+    loader.classList.remove('invisible');
     try {
       const data = new FormData();
       data.append('gene', gene);
@@ -152,7 +326,7 @@
       seqContainer.innerHTML = `<div class='text-red-500 p-6'>Error starting GeneTuner: ${e.message}</div>`;
       console.error(e);
     }
-    loader.classList.add('hidden');
+    loader.classList.add('invisible');
   }
 
   let lastSpcTime = 0;
@@ -172,7 +346,7 @@
       lastSpcTime = now;
     }
 
-    loader.classList.remove('hidden');
+    loader.classList.remove('invisible');
     try {
       const data = new FormData();
       data.append('session_id', sessionId);
@@ -196,7 +370,7 @@
       console.error(e);
       msgEl.innerText = "Error: " + e.message;
     }
-    loader.classList.add('hidden');
+    loader.classList.add('invisible');
   }
 
   function promptAction(actionKey, promptText) {
@@ -238,8 +412,8 @@
       });
 
       // Flash "Saved" indicator
-      saveIndicator.classList.remove('hidden');
-      setTimeout(() => saveIndicator.classList.add('hidden'), 1500);
+      saveIndicator.classList.remove('invisible');
+      setTimeout(() => saveIndicator.classList.add('invisible'), 1500);
     } catch (e) {
       console.error('Autosave failed:', e);
     }
@@ -258,7 +432,7 @@
   async function completeAndExit() {
     isExiting = true;
     closeExitModal();
-    loader.classList.remove('hidden');
+    loader.classList.remove('invisible');
 
     // Tell Perl to save (q command runs set_splice_frames + savegene)
     await sendAction("q");
@@ -280,7 +454,7 @@
   async function draftAndExit() {
     isExiting = true;
     closeExitModal();
-    loader.classList.remove('hidden');
+    loader.classList.remove('invisible');
 
     // Do a final autosave
     if (currentState) {
@@ -320,26 +494,7 @@
       modeIndicator.className = 'text-[10px] font-mono px-2 py-0.5 rounded-full border border-slate-700 text-slate-400';
     }
 
-    // Position display
-    if (state.current_position !== undefined) {
-      const bioPos = state.current_real_position !== undefined
-        ? state.current_real_position
-        : realpos(state.current_position);
-
-      // Find if cursor is on a tblastn hit
-      let queryInfo = '';
-      const tblastnHits = state.tblastn_hits || [];
-      for (const hit of tblastnHits) {
-        if (state.current_position >= hit.from && state.current_position <= hit.to && hit.query_from != null) {
-          const qPos = computeQueryAA(hit, state.current_position);
-          queryInfo = ` | Q:${hit.query_from}-${hit.query_to} (~AA ${qPos})`;
-          break;
-        }
-      }
-
-      posDisplay.textContent = `Pos: ${bioPos}${queryInfo}`;
-    }
-
+    updateAAGuide();
     renderSequence();
   }
 
@@ -581,6 +736,11 @@
       if (hitQueryInfo && hitQueryInfo.query_from != null) {
         const qPos = computeQueryAA(hitQueryInfo, internalPos);
         titleAttr = `Bio: ${bioPos} | Query AA: ~${qPos}`;
+      } else {
+        const projected = findBestAAProjection(internalPos);
+        if (projected) {
+          titleAttr = `Bio: ${bioPos} | ${formatAAProjection(projected)}`;
+        }
       }
 
       let queryLabel = '';
@@ -657,12 +817,19 @@
   });
 
   seqContainer.addEventListener('mousemove', (e) => {
-    if (!isDragging) return;
     const el = e.target.closest('[data-internal]');
     if (!el) return;
+    const hoverInternal = parseInt(el.getAttribute('data-internal'));
+    updateAAGuide(hoverInternal);
+
+    if (!isDragging) return;
 
     clearDragHighlight();
     el.classList.add('ring-2', 'ring-blue-500', 'ring-inset', 'drag-cursor');
+  });
+
+  seqContainer.addEventListener('mouseleave', () => {
+    if (!isDragging) updateAAGuide();
   });
 
   seqContainer.addEventListener('mouseup', async (e) => {
@@ -673,11 +840,12 @@
 
     if (!el) return;
     const endInternal = parseInt(el.getAttribute('data-internal'));
+    updateAAGuide(endInternal);
 
     // Convert to biological coordinates
     const endBio = realpos(endInternal);
 
-    loader.classList.remove('hidden');
+    loader.classList.remove('invisible');
 
     // If in exon editing mode (step 3), exit first
     if (currentState && currentState.step === 3) {
@@ -818,5 +986,6 @@
   });
 
   // ===== Boot =====
+  applyAAGuideVisibility();
   updateViewportBP();
   startSession();

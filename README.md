@@ -42,13 +42,18 @@ The launcher uses the published image `mgpereira/bati-web:latest`. The
 Input files and results can be selected elsewhere from the Browse dialog.
 
 By default the launcher opens Browse in the folder where `docker compose up`
-is run and also mounts the current user's home folder. To expose a different
-host folder, set `HOST_WORKSPACE` before starting:
+is run. To expose a different host folder, set `HOST_WORKSPACE` before
+starting:
 
 ```bash
 export HOST_WORKSPACE=/Users/name/Documents
 docker compose up -d
 ```
+
+On Windows, set `HOST_WORKSPACE` to a Windows absolute path such as
+`C:\Users\name\Documents\BATI-data`. BATI Web exposes that folder at
+`/host-workspace` internally and translates paths back when launching BATI tool
+containers.
 
 For a one-command test without compose:
 
@@ -57,12 +62,12 @@ docker run -d --name bati-web \
   -p 8000:8000 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$HOME/BATI/bati-projects:/bati-projects" \
-  -v "$HOME:$HOME" \
-  -v /Volumes:/Volumes \
-  -v /private:/private \
-  -e WORKSPACE_DIR="$HOME" \
+  -v "$HOME:/host-workspace" \
+  -e WORKSPACE_DIR=/host-workspace \
   -e PROJECTS_DIR=/bati-projects \
-  -e BATI_IMAGE=mohingudino/bati:multiv2 \
+  -e HOST_MOUNT_DIR=/host-workspace \
+  -e HOST_ROOT_DIR="$HOME" \
+  -e BATI_IMAGE=mohingudino/bati:multiv3 \
   mgpereira/bati-web:latest
 ```
 
@@ -71,11 +76,11 @@ Then open <http://localhost:8000>.
 The backend reads configuration from environment variables:
 
 - `WORKSPACE_DIR`: default folder shown by the file browser. Defaults to
-  `./workspace` locally and the mounted home folder in Docker Compose.
+  `./workspace` locally and `/host-workspace` in Docker Compose.
 - `PROJECTS_DIR`: fixed BATI projects-info folder containing the registry,
   `.gt` files, metadata, workflow state, and project-owned symlinks.
 - `BATI_IMAGE`: Docker image used for BATI tools. Defaults to
-  `mohingudino/bati:multiv2`.
+  `mohingudino/bati:multiv3`.
 - `BATI_PLATFORM`: optional platform override for BATI tool containers. Set it
   to `linux/amd64` only if the BATI tool image is not available for your native
   CPU architecture.
@@ -99,10 +104,10 @@ For each new project BATI Web stores:
 - `${PROJECTS_DIR}/{project}/...`: project-owned links for folders outside the
   selected workspace root
 
-In Docker Compose, the configured host workspace folder is mounted at the same
-absolute path inside `bati-web`, so Browse shows real host paths. At runtime
-the BATI tools container mounts the selected workspace at
-`/home/test/workspace`, mounts `${PROJECTS_DIR}` at
+In Docker Compose, the configured host workspace folder is mounted inside
+`bati-web` at `/host-workspace`, and Browse translates that back to the host
+path shown to the user. At runtime the BATI tools container mounts the selected
+workspace at `/home/test/workspace`, mounts `${PROJECTS_DIR}` at
 `/home/test/workspace/projects`, and mounts any out-of-workspace folders at
 the project paths recorded in the `.gt` file.
 

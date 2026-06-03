@@ -3,17 +3,17 @@
 {% block title %}GeneTuner - {{ project_name }}{% endblock %}
 
 {% block content %}
-<div class="space-y-6" id="gt-app">
+<div class="space-y-3" id="gt-app">
 
-  <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
+  <div class="rounded-xl border border-line bg-panel shadow-soft px-4 py-3">
     <div class="flex items-start justify-between gap-4">
       <div>
-        <h2 class="text-lg font-semibold text-slate-900 flex items-center gap-2">
+        <h2 class="text-base font-semibold text-slate-900 flex items-center gap-2">
           GeneTuner Live Sequence Editor
           <span
             class="text-[10px] bg-emerald-100 text-emerald-700 font-mono px-2 py-0.5 rounded-full border border-emerald-200">Interactive</span>
         </h2>
-        <p class="mt-1 text-sm text-slate-600">
+        <p class="mt-0.5 text-xs text-slate-600">
           Adjusting bounds for <strong class="text-slate-800">{{ gene }}</strong> in project <strong
             class="text-slate-800">{{ project_name }}</strong>.
         </p>
@@ -27,30 +27,38 @@
     </div>
   </div>
 
-  <div class="flex flex-col xl:flex-row gap-6" style="min-height: 0">
+  <div class="flex flex-col xl:flex-row gap-4" style="min-height: 0">
 
     <!-- Viewport Container -->
     <div
-      class="flex-1 rounded-2xl border border-slate-800 bg-slate-950 shadow-inner overflow-hidden flex flex-col" style="height: clamp(300px, 60vh, 75vh); min-height: 300px;">
-      <div class="flex items-center justify-between border-b border-slate-800 px-4 py-2 bg-[#0B101D]">
-        <div class="flex items-center gap-3">
-          <span class="text-xs font-semibold uppercase tracking-wide text-slate-400">Nucleotide Sequence</span>
-          <span id="mode-indicator"
-            class="text-[10px] font-mono px-2 py-0.5 rounded-full border border-slate-700 text-slate-400">Normal</span>
-        </div>
-        <div class="flex items-center gap-3">
+      class="flex-1 rounded-2xl border border-slate-800 bg-slate-950 shadow-inner overflow-hidden flex flex-col" style="height: min(82vh, calc(100vh - 145px)); min-height: 420px;">
+      <div class="border-b border-slate-800 px-3 py-1.5 bg-[#0B101D]">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <span class="text-xs font-semibold uppercase tracking-wide text-slate-400">Nucleotide Sequence</span>
+            <span id="mode-indicator"
+              class="text-[10px] font-mono px-2 py-0.5 rounded-full border border-slate-700 text-slate-400">Normal</span>
+          </div>
+          <div class="flex shrink-0 items-center gap-2">
+          <button onclick="toggleAAGuide()" id="aa-guide-toggle"
+            class="shrink-0 text-[11px] font-bold tracking-wide uppercase px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md border border-slate-700 transition">
+            AA Guide
+          </button>
           <button onclick="toggleOtherFrames()"
-            class="text-[11px] font-bold tracking-wide uppercase px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md border border-slate-700 transition">
+            class="shrink-0 text-[11px] font-bold tracking-wide uppercase px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md border border-slate-700 transition">
             Toggle Other Frames
           </button>
-          <span id="position-display" class="text-[11px] font-mono text-slate-500"></span>
           <div id="loading-indicator"
-            class="text-[11px] font-bold uppercase tracking-wide text-emerald-400 animate-pulse hidden bg-emerald-900/30 px-3 py-1 rounded-md border border-emerald-800">
+            class="invisible w-[106px] shrink-0 text-center text-[11px] font-bold uppercase tracking-wide text-emerald-400 animate-pulse bg-emerald-900/30 px-3 py-1 rounded-md border border-emerald-800">
             Processing...</div>
           <div id="save-indicator"
-            class="text-[11px] font-bold uppercase tracking-wide text-blue-400 hidden bg-blue-900/30 px-3 py-1 rounded-md border border-blue-800 transition-opacity">
+            class="invisible w-[70px] shrink-0 text-center text-[11px] font-bold uppercase tracking-wide text-blue-400 bg-blue-900/30 px-3 py-1 rounded-md border border-blue-800 transition-opacity">
             Saved</div>
+          </div>
         </div>
+        <div id="aa-extension-display"
+          class="hidden mt-1 w-full truncate text-[11px] font-mono text-emerald-300"
+          title="Projected query amino acid at the cursor and current exon boundaries">AA guide waiting for state</div>
       </div>
 
       <div class="p-4 overflow-auto flex-1 bg-[#0B101D]">
@@ -81,7 +89,7 @@
 
     <!-- Controls Sidebar -->
     <div
-      class="w-full xl:w-80 rounded-2xl border border-line bg-panel shadow-soft p-5 flex flex-col gap-4 overflow-y-auto" style="max-height: clamp(300px, 60vh, 75vh);">
+      class="w-full xl:w-96 rounded-2xl border border-line bg-panel shadow-soft p-5 flex flex-col gap-4 overflow-y-auto" style="max-height: min(82vh, calc(100vh - 145px));">
       <!-- Accessibility Settings -->
       <div class="flex flex-col gap-2">
         <label
@@ -338,5 +346,5 @@
   </div>
 </div>
 
-<script src="{{ url_for('scripts', path='genetuner_view.js') }}" defer data-gt-filename="{{ gt_filename }}" data-gene="{{ gene }}"></script>
+<script src="{{ url_for('scripts', path='genetuner_view.js') }}?v=no-pos-readout-1" defer data-gt-filename="{{ gt_filename }}" data-gene="{{ gene }}"></script>
 {% endblock %}

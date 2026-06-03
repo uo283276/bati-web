@@ -3,7 +3,7 @@
 #
 # This image contains ONLY the FastAPI web application and the Docker CLI.
 # The BATI bioinformatics tools (bsniffer, genetuner, bgmix, tbex, BLAST...)
-# run in project-specific mohingudino/bati:multiv2 containers launched by the
+# run in project-specific mohingudino/bati:multiv3 containers launched by the
 # web app through the mounted Docker socket.
 #
 # The Docker socket (/var/run/docker.sock) is mounted at runtime so this
@@ -42,7 +42,7 @@ COPY . .
 # HOST / PORT        — uvicorn bind address
 ENV WORKSPACE_DIR=/Users \
     PROJECTS_DIR=/bati-projects \
-    BATI_IMAGE=mohingudino/bati:multiv2 \
+    BATI_IMAGE=mohingudino/bati:multiv3 \
     HOST=0.0.0.0 \
     PORT=8000
 

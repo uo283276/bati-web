@@ -16,6 +16,51 @@
     }
   }
 
+  const expandedProjectsKey = 'bati.home.expandedProjects';
+
+  function readExpandedProjects() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(expandedProjectsKey) || '[]');
+      return Array.isArray(parsed) ? new Set(parsed.filter(Boolean)) : new Set();
+    } catch (err) {
+      return new Set();
+    }
+  }
+
+  function writeExpandedProjects(projects) {
+    localStorage.setItem(expandedProjectsKey, JSON.stringify([...projects]));
+  }
+
+  function setProjectDetailsOpen(button, isOpen) {
+    const details = document.getElementById(button.dataset.detailsId);
+    const icon = document.getElementById(button.dataset.iconId);
+    if (!details) return;
+    details.classList.toggle('hidden', !isOpen);
+    if (icon) icon.classList.toggle('rotate-180', isOpen);
+    button.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+  }
+
+  function initProjectDetailsState() {
+    const expandedProjects = readExpandedProjects();
+    document.querySelectorAll('[data-project-toggle]').forEach((button) => {
+      const projectName = button.dataset.projectToggle;
+      const isOpen = expandedProjects.has(projectName);
+      setProjectDetailsOpen(button, isOpen);
+
+      button.addEventListener('click', () => {
+        const current = readExpandedProjects();
+        const nextOpen = !current.has(projectName);
+        if (nextOpen) {
+          current.add(projectName);
+        } else {
+          current.delete(projectName);
+        }
+        writeExpandedProjects(current);
+        setProjectDetailsOpen(button, nextOpen);
+      });
+    });
+  }
+
   window.addEventListener('DOMContentLoaded', () => {
     const params = new URLSearchParams(window.location.search);
     const msg = params.get('msg');
@@ -30,6 +75,8 @@
         window.runSummary(button.dataset.summaryProject, button.dataset.summaryIndex);
       });
     });
+
+    initProjectDetailsState();
   });
 
   window.loadTbex = async function(gtFilename, loopIndex) {
@@ -90,6 +137,80 @@
         setTimeout(() => window.location.reload(), 1000);
       } else {
         notify('Error', data.detail || data.message || 'Failed to create copy', 'error');
+      }
+    } catch (err) {
+      notify('Error', 'Network error: ' + err.message, 'error');
+    }
+  }
+
+  window.renameProjectGene = async function(projectName, geneName) {
+    const newName = prompt(`Rename ${geneName} to:`, geneName);
+    if (newName === null) return;
+    const trimmed = newName.trim();
+    if (!trimmed || trimmed === geneName) return;
+
+    const data = new FormData();
+    data.append('new_gene_name', trimmed);
+
+    try {
+      const res = await fetch(`/projects/${encodeURIComponent(projectName)}/genes/${encodeURIComponent(geneName)}/rename`, {
+        method: 'POST',
+        body: data,
+      });
+      const payload = await readJsonResponse(res);
+      if (res.ok && payload.status === 'success') {
+        notify('Gene renamed', `${geneName} is now ${trimmed}.`, 'success');
+        setTimeout(() => window.location.reload(), 700);
+      } else {
+        notify('Error', payload.detail || 'Failed to rename gene', 'error');
+      }
+    } catch (err) {
+      notify('Error', 'Network error: ' + err.message, 'error');
+    }
+  }
+
+  window.addProjectNote = async function(event, projectName, loopIndex) {
+    event.preventDefault();
+    const input = document.getElementById(`note-input-${loopIndex}`);
+    const text = input ? input.value.trim() : '';
+    if (!text) {
+      notify('Note empty', 'Write a note before adding it.', 'error');
+      return;
+    }
+
+    const data = new FormData();
+    data.append('note_text', text);
+
+    try {
+      const res = await fetch(`/projects/${encodeURIComponent(projectName)}/notes`, {
+        method: 'POST',
+        body: data,
+      });
+      const payload = await readJsonResponse(res);
+      if (res.ok && payload.status === 'success') {
+        notify('Note added', 'Project note saved.', 'success');
+        setTimeout(() => window.location.reload(), 500);
+      } else {
+        notify('Error', payload.detail || 'Failed to save note', 'error');
+      }
+    } catch (err) {
+      notify('Error', 'Network error: ' + err.message, 'error');
+    }
+  }
+
+  window.deleteProjectNote = async function(projectName, noteId) {
+    if (!confirm('Delete this project note?')) return;
+
+    try {
+      const res = await fetch(`/projects/${encodeURIComponent(projectName)}/notes/${encodeURIComponent(noteId)}`, {
+        method: 'DELETE',
+      });
+      const payload = await readJsonResponse(res);
+      if (res.ok && payload.status === 'success') {
+        notify('Note deleted', 'Project note removed.', 'success');
+        setTimeout(() => window.location.reload(), 500);
+      } else {
+        notify('Error', payload.detail || 'Failed to delete note', 'error');
       }
     } catch (err) {
       notify('Error', 'Network error: ' + err.message, 'error');

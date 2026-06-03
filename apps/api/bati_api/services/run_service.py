@@ -22,7 +22,9 @@ Current responsibilities
 from __future__ import annotations
 
 import json
+import logging
 import os
+import traceback
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -44,6 +46,65 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _project_artifact_root(project_name: str) -> str:
+    """
+    Return the project-local folder used for run logs and app diagnostics.
+
+    Normal projects use the parent of the TBN folder, matching the existing
+    `runs/` behavior. If TBN discovery itself is broken, fall back to the
+    registry sidecar folder so the error still has somewhere project-specific
+    to land.
+    """
+    try:
+        tbn_dir = os.path.normpath(get_tbn_dir(project_name))
+        return os.path.dirname(tbn_dir)
+    except Exception:
+        from .project_service import get_project_gt_path
+
+        return os.path.dirname(get_project_gt_path(project_name))
+
+
+def log_project_error(
+    project_name: str,
+    *,
+    context: str,
+    error: BaseException | None = None,
+    message: str | None = None,
+    details: dict | None = None,
+) -> str | None:
+    """
+    Write an app-level diagnostic entry under `<project>/logs/errors/`.
+
+    This is separate from `runs/`, which remains reserved for stdout/stderr
+    traces from BATI commands such as TBEX, BGmix and summaries.
+    """
+    try:
+        safe_context = "".join(c if c.isalnum() or c in "._-" else "_" for c in context)[:80] or "error"
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        log_dir = os.path.join(_project_artifact_root(project_name), "logs", "errors")
+        os.makedirs(log_dir, exist_ok=True)
+        log_path = os.path.join(log_dir, f"{timestamp}_{safe_context}_{uuid.uuid4().hex[:8]}.log")
+
+        payload = {
+            "project_name": project_name,
+            "context": context,
+            "created_at": _now_iso(),
+            "message": message or (str(error) if error else ""),
+            "details": details or {},
+        }
+        if error is not None:
+            payload["exception_type"] = error.__class__.__name__
+            payload["traceback"] = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+
+        with open(log_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+            f.write("\n")
+        return log_path
+    except Exception:
+        logging.getLogger(__name__).exception("Could not write project error log for %s", project_name)
+        return None
+
+
 def create_run(
     *,
     project_name: str,
@@ -57,9 +118,7 @@ def create_run(
 
     run_id = str(uuid.uuid4())[:8]
 
-    # Use normpath to strip any trailing slashes before getting the parent directory
-    tbn_dir = os.path.normpath(get_tbn_dir(project_name))
-    project_root = os.path.dirname(tbn_dir)
+    project_root = _project_artifact_root(project_name)
 
     project_runs_dir = os.path.join(project_root, "runs")
     os.makedirs(project_runs_dir, exist_ok=True)
@@ -114,8 +173,7 @@ def write_text(path: str, content: str) -> None:
 
 
 def read_run_logs(project_name: str, run_id: str) -> dict[str, str]:
-    tbn_dir = os.path.normpath(get_tbn_dir(project_name))
-    project_root = os.path.dirname(tbn_dir)
+    project_root = _project_artifact_root(project_name)
     run_dir = os.path.join(project_root, "runs", run_id)
 
     if not os.path.isdir(run_dir):

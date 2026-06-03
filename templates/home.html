@@ -3,56 +3,6 @@
 {% block title %}BATI Web - Home{% endblock %}
 
 {% block content %}
-<script>
-  window.runSummary = window.runSummary || async function(gtFilename, loopIndex) {
-    const btn = document.getElementById(`btn-summary-${loopIndex}`);
-    const originalContent = btn ? btn.innerHTML : "";
-    if (btn) {
-      btn.disabled = true;
-      btn.classList.add('opacity-50', 'cursor-not-allowed');
-      btn.innerHTML = '<span class="inline-block animate-spin mr-2">↻</span> Summarizing...';
-    }
-
-    try {
-      const res = await fetch(`/projects/${encodeURIComponent(gtFilename)}/summary`, { method: 'POST' });
-      const text = await res.text();
-      let data = {};
-      try {
-        data = text ? JSON.parse(text) : {};
-      } catch (err) {
-        data = { detail: text };
-      }
-
-      if (res.ok && data.status === 'success') {
-        if (typeof window.showToast === 'function') {
-          window.showToast('Summary Complete', 'The project summary has been generated.', 'success');
-        }
-        setTimeout(() => window.location.reload(), 1500);
-      } else {
-        const message = data.detail || data.message || 'Failed to create summary';
-        if (typeof window.showToast === 'function') {
-          window.showToast('Error', message, 'error');
-        } else {
-          alert(message);
-        }
-      }
-    } catch (err) {
-      const message = 'Network error: ' + err.message;
-      if (typeof window.showToast === 'function') {
-        window.showToast('Error', message, 'error');
-      } else {
-        alert(message);
-      }
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.classList.remove('opacity-50', 'cursor-not-allowed');
-        btn.innerHTML = originalContent;
-      }
-    }
-  };
-</script>
-
 <div class="space-y-6">
   <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
     <div class="flex items-start justify-between gap-4">
@@ -140,12 +90,10 @@
                 GeneTuner</button>
             </form>
 
-            {% if p.bgmix_ready %}
             <a href="/projects/{{ p.filename }}/bgmix/start"
               class="rounded-lg border border-line {% if p.bgmix_completed %}bg-amber-50 text-amber-700 hover:bg-amber-100 focus:ring-amber-200{% else %}bg-amber-100 text-amber-800 hover:bg-amber-200 focus:ring-amber-300{% endif %} px-3 py-2 text-sm font-medium shadow-sm transition-all focus:ring-2 inline-block">
               {% if p.bgmix_completed %}✓ BGmix{% else %}● BGmix{% endif %}
             </a>
-            {% endif %}
 
             <div class="flex items-center gap-1">
               <button id="btn-summary-{{loop.index}}" type="button"
@@ -166,7 +114,7 @@
               {% endif %}
             </div>
             <button type="button"
-              onclick="document.getElementById('details-{{loop.index}}').classList.toggle('hidden'); document.getElementById('icon-{{loop.index}}').classList.toggle('rotate-180');"
+              data-project-toggle="{{ p.name }}" data-details-id="details-{{loop.index}}" data-icon-id="icon-{{loop.index}}"
               class="p-2 border border-line bg-white/50 text-slate-400 hover:text-slate-600 rounded-lg transition-transform hover:bg-slate-50">
               <svg id="icon-{{loop.index}}" xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 transition-transform"
                 fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -178,6 +126,41 @@
 
         <!-- Expanded Details Grid -->
         <div id="details-{{loop.index}}" class="mt-4 pt-4 border-t border-line hidden">
+          <div class="mb-4 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+            <div class="flex items-center justify-between gap-3">
+              <h5 class="text-sm font-semibold text-slate-800">Project Notes</h5>
+              <span class="text-[10px] uppercase tracking-wide font-bold text-slate-500">{{ p.notes|length }} notes</span>
+            </div>
+
+            <div id="notes-list-{{loop.index}}" class="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {% for note in p.notes %}
+              <div class="rounded-md border border-slate-200 bg-stone-50 p-2.5 shadow-sm">
+                <p class="whitespace-pre-wrap text-xs leading-snug text-slate-700">{{ note.text }}</p>
+                <div class="mt-2 flex justify-end">
+                  <button type="button" onclick="deleteProjectNote('{{ p.name }}', '{{ note.id }}')"
+                    class="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-700 transition-colors">
+                    Delete
+                  </button>
+                </div>
+              </div>
+              {% endfor %}
+            </div>
+
+            {% if not p.notes %}
+            <p class="mt-2 text-xs italic text-slate-500">No notes yet.</p>
+            {% endif %}
+
+            <form class="mt-2 flex flex-col gap-2 sm:flex-row" onsubmit="addProjectNote(event, '{{ p.name }}', {{ loop.index }})">
+              <textarea id="note-input-{{loop.index}}" rows="2" maxlength="1000"
+                placeholder="Write a small project note..."
+                class="min-h-[42px] flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 placeholder:text-slate-400 outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-200"></textarea>
+              <button type="submit"
+                class="rounded-md border border-slate-300 bg-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-300 transition-colors sm:self-start">
+                Add note
+              </button>
+            </form>
+          </div>
+
           <h5 class="text-sm font-semibold text-slate-800 mb-3">Gene Status Breakdown</h5>
           {% if p.genes %}
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
@@ -192,6 +175,12 @@
                   class="p-1 hover:bg-black/5 rounded-md transition-all active:scale-95" title="Add copy">
                   <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4" />
+                  </svg>
+                </button>
+                <button type="button" onclick="event.preventDefault(); event.stopPropagation(); window.renameProjectGene('{{ p.name }}', '{{ gene.name }}')"
+                  class="p-1 hover:bg-black/5 rounded-md transition-all active:scale-95" title="Rename gene">
+                  <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M4 20h4l10.5-10.5a2.1 2.1 0 00-3-3L5 17v3z" />
                   </svg>
                 </button>
                 <div class="relative" title="Complete">
@@ -211,6 +200,13 @@
                   class="p-1 hover:bg-black/5 rounded-md transition-all active:scale-95" title="Add copy">
                   <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4" />
+                  </svg>
+                </button>
+                <button type="button"
+                  onclick="event.preventDefault(); event.stopPropagation(); window.renameProjectGene('{{ p.name }}', '{{ gene.name }}')"
+                  class="p-1 hover:bg-black/5 rounded-md transition-all active:scale-95" title="Rename gene">
+                  <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M4 20h4l10.5-10.5a2.1 2.1 0 00-3-3L5 17v3z" />
                   </svg>
                 </button>
                 {% if gene.genetuner_draft %}
@@ -233,6 +229,12 @@
                   class="p-1 hover:bg-black/5 rounded-md transition-all active:scale-95" title="Add copy">
                   <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4" />
+                  </svg>
+                </button>
+                <button type="button" onclick="event.preventDefault(); event.stopPropagation(); window.renameProjectGene('{{ p.name }}', '{{ gene.name }}')"
+                  class="p-1 hover:bg-black/5 rounded-md transition-all active:scale-95" title="Rename gene">
+                  <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M4 20h4l10.5-10.5a2.1 2.1 0 00-3-3L5 17v3z" />
                   </svg>
                 </button>
                 {% if gene.status == 'skipped' %}
@@ -299,12 +301,11 @@
     </div>
   </div>
 </div>
-</div>
 
 <!-- Toast System -->
 <div id="toast-container" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2"></div>
 
 <script src="{{ url_for('scripts', path='common.js') }}?v=summary-20260428"></script>
-<script src="{{ url_for('scripts', path='home.js') }}?v=summary-20260428"></script>
+<script src="{{ url_for('scripts', path='home.js') }}?v=expanded-state-1"></script>
 
 {% endblock %}

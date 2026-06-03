@@ -1,6 +1,6 @@
-from fastapi import APIRouter, HTTPException, Query
 import os
-from typing import List, Dict, Any
+
+from fastapi import APIRouter, HTTPException, Query
 
 from ..settings import get_settings
 from ..services.workspace_service import (
@@ -11,60 +11,62 @@ from ..services.workspace_service import (
 
 router = APIRouter()
 
+
 @router.get("/list")
-def list_directory(path: str = Query(None, description="Path to browse")):
+def list_directory(path: str | None = Query(None, description="Path to browse")):
+    """List a browsable host/container directory without mounting it into BATI."""
     settings = get_settings()
-    
+
     # Default to the configured browsable root.
     if not path:
         path = settings.workspace_dir
 
     path = os.path.abspath(to_container_accessible_path(path))
-    
+
     if not os.path.exists(path):
         raise HTTPException(status_code=404, detail="Path does not exist")
     if not os.path.isdir(path):
         raise HTTPException(status_code=400, detail="Path is not a directory")
-        
+
     items = []
     try:
         entries = os.listdir(path)
     except PermissionError:
         raise HTTPException(status_code=403, detail="Permission denied to browse this directory")
-        
+
     for entry in entries:
         # Hide hidden files
         if entry.startswith('.'):
             continue
-            
+
         full_path = os.path.join(path, entry)
         visible_path = to_user_visible_path(full_path)
         is_dir = os.path.isdir(full_path)
         rel_path = normalize_path(full_path, is_dir=is_dir)
-            
+
         items.append({
             "name": entry,
             "path": visible_path,
             "rel_path": rel_path,
             "is_dir": is_dir
         })
-        
+
     # Sort: directories first, then alphabetically
     items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
-    
+
     parent_dir = os.path.dirname(path)
     visible_path = to_user_visible_path(path)
     visible_parent = to_user_visible_path(parent_dir) if parent_dir != path else None
-    
+
     # Calculate if the path is inside the workspace for relative determination (informational)
     try:
         rel_to_workspace = os.path.relpath(path, settings.workspace_dir)
         is_in_workspace = not rel_to_workspace.startswith("..")
     except ValueError:
         is_in_workspace = False
-        
+
     current_rel_path = normalize_path(path, is_dir=True)
-        
+
     return {
         "current_path": visible_path,
         "current_rel_path": current_rel_path,

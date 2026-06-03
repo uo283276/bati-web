@@ -22,12 +22,25 @@ or timeout defaults. That quickly leads to hard-to-debug inconsistencies.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parents[3]
 DEFAULT_WORKSPACE_DIR = BASE_DIR / "workspace"
 DEFAULT_PROJECTS_DIR = DEFAULT_WORKSPACE_DIR / "projects"
+WINDOWS_PATH_RE = re.compile(r"^[A-Za-z]:[\\/]|^\\\\")
+
+
+def _is_windows_path(path: str) -> bool:
+    return bool(WINDOWS_PATH_RE.match(path or ""))
+
+
+def _config_path(path: str, *, default: str | None = None) -> str:
+    value = path or default or ""
+    if _is_windows_path(value):
+        return value
+    return os.path.abspath(value)
 
 @dataclass(frozen=True)
 class Settings:
@@ -48,12 +61,12 @@ def get_settings() -> Settings:
     projects_dir = os.path.abspath(os.getenv("PROJECTS_DIR", os.getenv("BATI_PROJECTS_DIR", str(DEFAULT_PROJECTS_DIR))))
     projects_host_dir = os.getenv("PROJECTS_HOST_DIR") or None
     if projects_host_dir:
-        projects_host_dir = os.path.abspath(projects_host_dir)
+        projects_host_dir = _config_path(projects_host_dir)
     host_mount_dir = os.getenv("HOST_MOUNT_DIR") or None
     if host_mount_dir:
         host_mount_dir = os.path.abspath(host_mount_dir)
-    host_root_dir = os.path.abspath(os.getenv("HOST_ROOT_DIR", "/"))
-    bati_image = os.getenv("BATI_IMAGE", "mohingudino/bati:multiv2")
+    host_root_dir = _config_path(os.getenv("HOST_ROOT_DIR", "/"), default="/")
+    bati_image = os.getenv("BATI_IMAGE", "mohingudino/bati:multiv3")
     docker_platform = os.getenv("DOCKER_PLATFORM", "")
     default_run_timeout_s = int(os.getenv("DEFAULT_RUN_TIMEOUT_S", "300"))
     tbex_timeout_s = int(os.getenv("TBEX_TIMEOUT_S", "120"))

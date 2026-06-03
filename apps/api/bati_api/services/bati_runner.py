@@ -85,6 +85,7 @@ class BgmixSession:
     project_name: str
     gt_filename: str
     process: pexpect.spawn
+    container_name: str
     transcript: str = ""
     created_at: float = field(default_factory=time.time)
     last_activity_at: float = field(default_factory=time.time)
@@ -171,29 +172,35 @@ def _patched_summary_path() -> Path:
     return BASE_DIR / "apps" / "api" / "bati_api" / "bati_refactors" / "summary.pl"
 
 
-def ensure_patched_summary(project_metadata: Optional[dict] = None) -> None:
+def ensure_patched_summary(
+    project_metadata: Optional[dict] = None,
+    *,
+    container_name: str | None = None,
+) -> None:
     """Copy the locally patched summary.pl script into the running BATI container."""
-    workspace_root, external_mounts = _extract_container_info(project_metadata)
-    container_name = ensure_bati_container(
-        workspace_root=workspace_root,
-        external_mounts=external_mounts,
-    )
+    if container_name is None:
+        workspace_root, external_mounts = _extract_container_info(project_metadata)
+        container_name = ensure_bati_container(
+            workspace_root=workspace_root,
+            external_mounts=external_mounts,
+        )
     local_path = _patched_summary_path()
 
     if not local_path.exists():
-        return
+        raise FileNotFoundError(f"Local summary.pl patch not found: {local_path}")
 
     if not shutil.which("docker"):
         raise RuntimeError("Docker CLI is not available in PATH")
 
+    destination = "/tmp/bati-summary.pl"
     subprocess.run(
-        ["docker", "cp", str(local_path), f"{container_name}:/usr/local/bin/summary.pl"],
+        ["docker", "cp", str(local_path), f"{container_name}:{destination}"],
         check=True,
         capture_output=True,
         text=True,
     )
     subprocess.run(
-        ["docker", "exec", container_name, "chmod", "+x", "/usr/local/bin/summary.pl"],
+        ["docker", "exec", container_name, "test", "-s", destination],
         check=True,
         capture_output=True,
         text=True,
@@ -409,7 +416,7 @@ def start_bsniffer_session(
 
     # If a gene_name is given, use the CLI shortcut: bsniffer [project_file] [gene_name]
     # This jumps directly to that gene without the welcome screen.
-    # BATI multiv2 expects the .gt filename here; older versions accepted the bare name.
+    # Current BATI images expect the .gt filename here; older versions accepted the bare name.
     if gene_name:
         project_ref = gt_filename if gt_filename.endswith(".gt") else f"{gt_filename}.gt"
         cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bsniffer", project_ref, gene_name]
@@ -531,6 +538,17 @@ def run_mark_used_hits_standalone(project_name: str, gt_filename: str, gene_name
         print(f"Failed to automatically mark used hits for {gene_name}: {e}")
 
 
+def _mark_used_hits_in_active_bsniffer_session(session: BSnifferSession, timeout: int) -> None:
+    try:
+        session.process.sendline("7")
+        session.process.expect(r"Please type option number", timeout=timeout)
+        _append_pexpect_output(session)
+    except Exception:
+        # Marking used hits is an annotation aid. Keep the interactive session
+        # usable even if the BATI script cannot refresh the marks.
+        pass
+
+
 
 def send_bsniffer_action(session_id: str, action_input: str, *, timeout_s: Optional[int] = None, manual_combination: Optional[str] = None) -> str:
     settings = get_settings()
@@ -595,6 +613,7 @@ def send_bsniffer_action(session_id: str, action_input: str, *, timeout_s: Optio
                 try:
                     process.expect(r"Please type option number", timeout=timeout)
                     _append_pexpect_output(session)
+                    _mark_used_hits_in_active_bsniffer_session(session, timeout)
                 except pexpect.EOF:
                     _append_pexpect_output(session)
                     return session.transcript
@@ -617,6 +636,7 @@ def send_bsniffer_action(session_id: str, action_input: str, *, timeout_s: Optio
                 try:
                     process.expect(r"Please type option number", timeout=timeout)
                     _append_pexpect_output(session)
+                    _mark_used_hits_in_active_bsniffer_session(session, timeout)
                 except pexpect.EOF:
                     _append_pexpect_output(session)
                     return session.transcript
@@ -805,6 +825,7 @@ def start_bgmix_session(
         project_name=project_name,
         gt_filename=gt_filename,
         process=process,
+        container_name=cmd[5],
     )
     _BGMIX_SESSIONS[session_id] = session
     session.last_activity_at = time.time()

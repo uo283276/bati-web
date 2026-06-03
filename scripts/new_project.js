@@ -12,7 +12,8 @@
             return false;
         }
 
-        if (!workspaceRoot.startsWith('/')) {
+        const isAbsolutePath = workspaceRoot.startsWith('/') || /^[A-Za-z]:[\\/]/.test(workspaceRoot) || workspaceRoot.startsWith('\\\\');
+        if (!isAbsolutePath) {
             alert('Workspace root must be an absolute path.');
             return false;
         }
@@ -119,10 +120,10 @@
             // Internal navigation uses absolute path
             parentPath = data.parent_path;
             // Always store the absolute path in form inputs.
-            currentPath = data.current_path;
+            currentPath = data.current_path || data.current_rel_path || "";
             
             // Show the absolute path to the user
-            const displayPath = data.current_path;
+            const displayPath = data.current_path || data.current_rel_path || "";
             document.getElementById('current-path-display').textContent = displayPath || (window.location.hostname === 'localhost' ? '(empty)' : '/');
             document.getElementById('btn-up').disabled = !parentPath;
             

@@ -7,20 +7,32 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from apps.api.bati_api.services.container_service import _external_mount_destination
 from apps.api.bati_api.routes.bgmix import _copy_bgmix_output_to_results, _find_blast_summary_path
 from apps.api.bati_api.services.gt_service import get_tbn_dir, read_gt
 from apps.api.bati_api.services.project_service import (
     ProjectCreateInput,
+    add_project_note,
     create_gt_project,
+    delete_project_note,
+    get_project_metadata,
     get_project_gt_path,
     get_project_registry_path,
+    list_project_notes,
     list_gt_projects,
+    rename_project_gene,
     run_project_summary,
 )
 from apps.api.bati_api.services.project_state_service import (
     get_project_state_path,
     mark_genetuner_completed,
     mark_genetuner_started,
+)
+from apps.api.bati_api.services.run_service import log_project_error
+from apps.api.bati_api.services.workspace_service import (
+    to_container_accessible_path,
+    to_docker_host_path,
+    to_user_visible_path,
 )
 
 
@@ -32,7 +44,16 @@ class ProjectServiceTests(unittest.TestCase):
         self.project_workspace = self.root / "project-workspace"
         self.default_workspace.mkdir()
         self.project_workspace.mkdir()
-        self.env_patch = patch.dict(os.environ, {"WORKSPACE_DIR": str(self.default_workspace)})
+        self.env_patch = patch.dict(
+            os.environ,
+            {
+                "WORKSPACE_DIR": str(self.default_workspace),
+                "PROJECTS_DIR": str(self.default_workspace / "projects"),
+                "PROJECTS_HOST_DIR": "",
+                "HOST_MOUNT_DIR": "",
+                "HOST_ROOT_DIR": "/",
+            },
+        )
         self.env_patch.start()
 
     def tearDown(self) -> None:
@@ -87,15 +108,222 @@ class ProjectServiceTests(unittest.TestCase):
         self.assertEqual(gt["tbnpath"], "tbn/")
         self.assertEqual(get_tbn_dir("demo"), str(self.project_workspace / "tbn"))
 
+    def test_project_notes_are_persisted_in_metadata(self) -> None:
+        create_gt_project(self._create_project_inputs())
+
+        note = add_project_note("demo", "Check exon 3 after BGmix.")
+
+        notes = list_project_notes("demo")
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(notes[0]["id"], note["id"])
+        self.assertEqual(notes[0]["text"], "Check exon 3 after BGmix.")
+        metadata = get_project_metadata("demo")
+        self.assertEqual(metadata["project_notes"][0]["text"], "Check exon 3 after BGmix.")
+
+        delete_project_note("demo", note["id"])
+
+        self.assertEqual(list_project_notes("demo"), [])
+        self.assertEqual(get_project_metadata("demo")["project_notes"], [])
+
+    def test_project_errors_are_logged_inside_project_logs(self) -> None:
+        create_gt_project(self._create_project_inputs())
+
+        try:
+            raise RuntimeError("example failure")
+        except RuntimeError as exc:
+            log_path = log_project_error(
+                "demo",
+                context="unit.test",
+                error=exc,
+                details={"step": "review"},
+            )
+
+        self.assertIsNotNone(log_path)
+        assert log_path is not None
+        self.assertTrue(Path(log_path).exists())
+        self.assertEqual(Path(log_path).parent.name, "errors")
+        self.assertEqual(Path(log_path).parent.parent.name, "logs")
+        payload = json.loads(Path(log_path).read_text(encoding="utf-8"))
+        self.assertEqual(payload["project_name"], "demo")
+        self.assertEqual(payload["context"], "unit.test")
+        self.assertEqual(payload["exception_type"], "RuntimeError")
+        self.assertIn("example failure", payload["traceback"])
+
+    def test_rename_project_gene_repairs_files_and_state(self) -> None:
+        create_gt_project(self._create_project_inputs())
+        tbn_dir = self.project_workspace / "tbn"
+        prots_dir = self.project_workspace / "prots"
+        results_dir = self.project_workspace / "results"
+        (tbn_dir / "geneA.tbn").write_text("geneA\n0 <--- *geneA*\n", encoding="utf-8")
+        (prots_dir / "geneA.aa").write_text(">geneA\nM\n", encoding="utf-8")
+        gene_dir = results_dir / "geneA_pseudo"
+        gene_dir.mkdir()
+        (gene_dir / "geneA.gff").write_text("ctg\tGeneTuner\texon\t1\t3\t.\t+\t0\tgeneA\n", encoding="utf-8")
+        (gene_dir / "geneA.seq").write_text(">geneA\nATG\n", encoding="utf-8")
+
+        state_path = Path(get_project_state_path("demo"))
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["genes"] = {
+            "geneA": {
+                "status": "accepted",
+                "gene_dir": str(results_dir / "geneA"),
+                "xml_path": str(results_dir / "geneA" / "geneA.xml"),
+            }
+        }
+        state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+        result = rename_project_gene("demo", "geneA", "geneA_pseudo")
+
+        self.assertEqual(result["new_gene_name"], "geneA_pseudo")
+        self.assertFalse((tbn_dir / "geneA.tbn").exists())
+        self.assertTrue((tbn_dir / "geneA_pseudo.tbn").exists())
+        self.assertTrue((prots_dir / "geneA_pseudo.aa").exists())
+        self.assertTrue((gene_dir / "geneA_pseudo.gff").exists())
+        self.assertIn("geneA_pseudo", (gene_dir / "geneA_pseudo.gff").read_text(encoding="utf-8"))
+        updated_state = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertIn("geneA_pseudo", updated_state["genes"])
+        self.assertNotIn("geneA", updated_state["genes"])
+        self.assertIn("geneA_pseudo", updated_state["genes"]["geneA_pseudo"]["xml_path"])
+
     def test_registry_file_is_created_in_projects_dir(self) -> None:
         missing_workspace = self.root / "missing-default-workspace"
-        with patch.dict(os.environ, {"WORKSPACE_DIR": str(missing_workspace)}):
+        with patch.dict(
+            os.environ,
+            {
+                "WORKSPACE_DIR": str(missing_workspace),
+                "PROJECTS_DIR": str(missing_workspace / "projects"),
+            },
+        ):
             registry_path = Path(get_project_registry_path())
 
             self.assertEqual(registry_path, missing_workspace / "projects" / "index.json")
             self.assertTrue((missing_workspace / "projects").exists())
             self.assertEqual(list_gt_projects(), [])
             self.assertTrue(registry_path.exists())
+
+    def test_project_listing_repairs_stale_registry(self) -> None:
+        projects_dir = self.default_workspace / "projects"
+        projects_dir.mkdir()
+        (projects_dir / "orphan.gt").write_text(
+            "tbnpath=tbn/\nppath=prots/\ndbpath=ref.db\nbasepath=results/\n",
+            encoding="utf-8",
+        )
+        (projects_dir / "index.json").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "projects": {
+                        "missing": {
+                            "name": "missing",
+                            "workspace_root": str(self.project_workspace),
+                            "gt_path": str(projects_dir / "missing.gt"),
+                            "metadata_path": str(projects_dir / "missing.json"),
+                            "state_path": str(projects_dir / "missing.state.json"),
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        self.assertEqual(list_gt_projects(), ["orphan.gt"])
+
+        registry = json.loads((projects_dir / "index.json").read_text(encoding="utf-8"))
+        self.assertNotIn("missing", registry["projects"])
+        self.assertIn("orphan", registry["projects"])
+
+    def test_host_workspace_translation_supports_windows_paths(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "HOST_MOUNT_DIR": "/host-workspace",
+                "HOST_ROOT_DIR": r"C:\Users\maria\BATI-data",
+                "PROJECTS_DIR": "/bati-projects",
+                "PROJECTS_HOST_DIR": r"C:\Users\maria\BATI-projects",
+            },
+        ):
+            self.assertEqual(
+                to_container_accessible_path(r"C:\Users\maria\BATI-data\inputs"),
+                "/host-workspace/inputs",
+            )
+            self.assertEqual(
+                to_user_visible_path("/host-workspace/inputs"),
+                r"C:\Users\maria\BATI-data\inputs",
+            )
+            self.assertEqual(
+                to_docker_host_path("/bati-projects/demo.gt"),
+                r"C:\Users\maria\BATI-projects\demo.gt",
+            )
+
+    def test_create_project_accepts_windows_paths_from_mapped_workspace(self) -> None:
+        mount_root = self.root / "host-workspace"
+        projects_dir = self.root / "bati-projects"
+        for dirname in ("results", "tbn", "prots"):
+            (mount_root / dirname).mkdir(parents=True, exist_ok=True)
+        db_path = mount_root / "ref.db"
+        db_path.write_text("db\n", encoding="utf-8")
+
+        with patch.dict(
+            os.environ,
+            {
+                "WORKSPACE_DIR": str(mount_root),
+                "PROJECTS_DIR": str(projects_dir),
+                "PROJECTS_HOST_DIR": r"C:\Users\maria\BATI-projects",
+                "HOST_MOUNT_DIR": str(mount_root),
+                "HOST_ROOT_DIR": r"C:\Users\maria\BATI-data",
+            },
+        ):
+            result = create_gt_project(
+                ProjectCreateInput(
+                    project_name="win_demo",
+                    workspace_root=r"C:\Users\maria\BATI-data",
+                    results_path=r"C:\Users\maria\BATI-data\results",
+                    tbn_path=r"C:\Users\maria\BATI-data\tbn",
+                    prots_path=r"C:\Users\maria\BATI-data\prots",
+                    aa_ext="aa",
+                    nucs_path="",
+                    nt_ext="nt",
+                    dbpath=r"C:\Users\maria\BATI-data\ref.db",
+                )
+            )
+
+            gt_text = Path(result["gt_path"]).read_text(encoding="utf-8")
+            self.assertIn("basepath=results/", gt_text)
+            self.assertIn("dbpath=ref.db", gt_text)
+            self.assertEqual(
+                get_project_metadata("win_demo")["workspace_root"],
+                r"C:\Users\maria\BATI-data",
+            )
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlinks are not supported on this platform")
+    def test_project_creation_tracks_workspace_symlink_targets_as_external_mounts(self) -> None:
+        for dirname in ("results", "tbn", "prots"):
+            (self.project_workspace / dirname).mkdir()
+        external_genomes = self.root / "external-genomes"
+        external_genomes.mkdir()
+        real_db = external_genomes / "huge_ref.fa"
+        real_db.write_text(">ref\nACGT\n", encoding="utf-8")
+        db_link = self.project_workspace / "ref.fa"
+        os.symlink(real_db, db_link)
+
+        result = create_gt_project(
+            ProjectCreateInput(
+                project_name="symlink_demo",
+                workspace_root=str(self.project_workspace),
+                results_path=str(self.project_workspace / "results"),
+                tbn_path=str(self.project_workspace / "tbn"),
+                prots_path=str(self.project_workspace / "prots"),
+                aa_ext="aa",
+                nucs_path="",
+                nt_ext="nt",
+                dbpath=str(db_link),
+            )
+        )
+
+        gt_text = Path(result["gt_path"]).read_text(encoding="utf-8")
+        self.assertIn("dbpath=ref.fa", gt_text)
+        self.assertEqual(result["external_links"], {"ref.fa": str(real_db)})
+        self.assertEqual(_external_mount_destination("ref.fa"), "/home/test/project-workspace/ref.fa")
 
     def test_legacy_global_gt_projects_still_work(self) -> None:
         projects_dir = self.default_workspace / "projects"
@@ -219,7 +447,7 @@ class ProjectServiceTests(unittest.TestCase):
 
         shell_command = subprocess_run.call_args.args[0][-1]
         self.assertEqual(result["status"], "success")
-        self.assertIn("summary.pl /home/test/workspace/projects/demo.gt", shell_command)
+        self.assertIn("perl /tmp/bati-summary.pl /home/test/workspace/projects/demo.gt", shell_command)
         self.assertIn("mv -f summary.txt /home/test/workspace/results/summary.txt", shell_command)
         self.assertNotIn("cd /home/test/workspace/results", shell_command)
 

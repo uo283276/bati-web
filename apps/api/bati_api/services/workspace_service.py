@@ -24,7 +24,9 @@ Each project stores its own root and tracks external folder mounts via symlinks.
 from __future__ import annotations
 
 import hashlib
+import ntpath
 import os
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -40,6 +42,43 @@ class WorkspacePaths:
 # In-memory registry: maps (workspace_root, external_folder_path) → UUID
 # Used to ensure consistent UUID generation for the same external folder
 _EXTERNAL_MOUNT_REGISTRY: dict[tuple[str, str], str] = {}
+WINDOWS_PATH_RE = re.compile(r"^[A-Za-z]:[\\/]|^\\\\")
+
+
+def _is_windows_path(path: str) -> bool:
+    return bool(WINDOWS_PATH_RE.match(path or ""))
+
+
+def _norm_config_path(path: str) -> str:
+    return ntpath.normpath(path) if _is_windows_path(path) else os.path.abspath(path)
+
+
+def _basename(path: str) -> str:
+    return ntpath.basename(path) if _is_windows_path(path) else os.path.basename(path)
+
+
+def _dirname(path: str) -> str:
+    return ntpath.dirname(path) if _is_windows_path(path) else os.path.dirname(path)
+
+
+def _relpath(path: str, root: str) -> str:
+    if _is_windows_path(path) or _is_windows_path(root):
+        return ntpath.relpath(ntpath.normpath(path), ntpath.normpath(root))
+    return os.path.relpath(os.path.abspath(path), os.path.abspath(root))
+
+
+def _join_path(root: str, rel_path: str) -> str:
+    if _is_windows_path(root):
+        return ntpath.normpath(ntpath.join(root, rel_path))
+    return os.path.abspath(os.path.join(root, rel_path))
+
+
+def _is_relative_to(path: str, root: str) -> tuple[bool, str]:
+    try:
+        rel = _relpath(path, root)
+    except ValueError:
+        return False, ".."
+    return rel == "." or not rel.startswith(".."), rel
 
 
 def _generate_uuid_for_path(absolute_path: str) -> str:
@@ -47,7 +86,7 @@ def _generate_uuid_for_path(absolute_path: str) -> str:
     Generate a stable 8-character UUID for an external folder path.
     Same absolute path always produces same UUID (within a session).
     """
-    path_normalized = os.path.normpath(os.path.abspath(absolute_path))
+    path_normalized = _norm_config_path(absolute_path)
     hash_digest = hashlib.md5(path_normalized.encode()).hexdigest()
     return hash_digest[:8]
 
@@ -59,11 +98,11 @@ def get_or_create_external_mount_uuid(
     Register an external folder and return its stable UUID.
     If already registered, returns existing UUID.
     """
-    workspace_abs = os.path.abspath(workspace_root)
-    external_abs = os.path.abspath(external_folder_path)
-    
+    workspace_abs = _norm_config_path(workspace_root)
+    external_abs = _norm_config_path(external_folder_path)
+
     key = (workspace_abs, external_abs)
-    
+
     if key not in _EXTERNAL_MOUNT_REGISTRY:
         _EXTERNAL_MOUNT_REGISTRY[key] = _generate_uuid_for_path(external_abs)
     
@@ -131,33 +170,26 @@ def to_docker_host_path(path: str) -> str:
     no-op.
     """
     settings = get_settings()
-    path_abs = os.path.abspath(path)
+    path_abs = _norm_config_path(path)
     if settings.projects_host_dir:
         projects_abs = os.path.abspath(settings.projects_dir)
-        try:
-            rel_to_projects = os.path.relpath(path_abs, projects_abs)
-        except ValueError:
-            rel_to_projects = ".."
+        inside_projects, rel_to_projects = _is_relative_to(path_abs, projects_abs)
         if rel_to_projects == ".":
             return settings.projects_host_dir
-        if not rel_to_projects.startswith(".."):
-            return os.path.abspath(os.path.join(settings.projects_host_dir, rel_to_projects))
+        if inside_projects:
+            return _join_path(settings.projects_host_dir, rel_to_projects)
 
     if not settings.host_mount_dir:
         return path_abs
 
     mount_abs = os.path.abspath(settings.host_mount_dir)
-    try:
-        rel = os.path.relpath(path_abs, mount_abs)
-    except ValueError:
-        return path_abs
-
+    inside_mount, rel = _is_relative_to(path_abs, mount_abs)
     if rel == ".":
         return settings.host_root_dir
-    if rel.startswith(".."):
+    if not inside_mount:
         return path_abs
 
-    return os.path.abspath(os.path.join(settings.host_root_dir, rel))
+    return _join_path(settings.host_root_dir, rel)
 
 
 def to_container_accessible_path(path: str) -> str:
@@ -169,29 +201,23 @@ def to_container_accessible_path(path: str) -> str:
     mount and set HOST_MOUNT_DIR/HOST_ROOT_DIR.
     """
     settings = get_settings()
-    path_abs = os.path.abspath(path)
+    path_abs = _norm_config_path(path)
     if not settings.host_mount_dir:
         return path_abs
 
     mount_abs = os.path.abspath(settings.host_mount_dir)
-    try:
-        path_abs_relative_to_mount = os.path.relpath(path_abs, mount_abs)
-    except ValueError:
-        path_abs_relative_to_mount = ".."
-    if path_abs_relative_to_mount == "." or not path_abs_relative_to_mount.startswith(".."):
+    inside_mount, path_abs_relative_to_mount = _is_relative_to(path_abs, mount_abs)
+    if inside_mount:
         return path_abs
 
-    host_root = os.path.abspath(settings.host_root_dir)
-    try:
-        rel = os.path.relpath(path_abs, host_root)
-    except ValueError:
-        return path_abs
+    host_root = _norm_config_path(settings.host_root_dir)
+    inside_host_root, rel = _is_relative_to(path_abs, host_root)
 
     if rel == ".":
         return mount_abs
-    if rel.startswith(".."):
+    if not inside_host_root:
         return path_abs
-    return os.path.abspath(os.path.join(mount_abs, rel))
+    return os.path.abspath(os.path.join(mount_abs, rel.replace("\\", "/")))
 
 
 def to_user_visible_path(path: str) -> str:
@@ -202,16 +228,26 @@ def to_user_visible_path(path: str) -> str:
         return path_abs
 
     mount_abs = os.path.abspath(settings.host_mount_dir)
-    try:
-        rel = os.path.relpath(path_abs, mount_abs)
-    except ValueError:
-        return path_abs
+    inside_mount, rel = _is_relative_to(path_abs, mount_abs)
 
     if rel == ".":
-        return os.path.abspath(settings.host_root_dir)
-    if rel.startswith(".."):
+        return _norm_config_path(settings.host_root_dir)
+    if not inside_mount:
         return path_abs
-    return os.path.abspath(os.path.join(settings.host_root_dir, rel))
+    return _join_path(settings.host_root_dir, rel)
+
+
+def _resolve_user_visible_symlink_target(accessible_path: str) -> str | None:
+    """Return a symlink target in the same path language shown to the user."""
+    if not os.path.islink(accessible_path):
+        return None
+
+    link_target = os.readlink(accessible_path)
+    if os.path.isabs(link_target) or _is_windows_path(link_target):
+        return _norm_config_path(link_target)
+
+    visible_link_path = to_user_visible_path(accessible_path)
+    return _join_path(_dirname(visible_link_path), link_target)
 
 
 def normalize_path(path: str, is_dir: bool = False) -> str:
@@ -280,18 +316,21 @@ def normalize_path_for_project(
     if not path:
         return "", None
     
-    workspace_root = os.path.abspath(workspace_root)
+    workspace_root = _norm_config_path(workspace_root)
     workspace_root_accessible = to_container_accessible_path(workspace_root)
     workspace_root_real_accessible = os.path.realpath(workspace_root_accessible)
     project_folder_abs = os.path.abspath(project_folder)
-    target_abs = os.path.abspath(path)
-    target_accessible = to_container_accessible_path(target_abs)
-    real_target_accessible = os.path.realpath(target_accessible)
-    real_target_abs = to_user_visible_path(real_target_accessible)
-    
-    if not os.path.exists(target_accessible):
+    target_abs = _norm_config_path(path)
+    target_accessible = to_container_accessible_path(path)
+    target_exists = os.path.exists(target_accessible)
+    target_lexists = os.path.lexists(target_accessible)
+    symlink_target_abs = _resolve_user_visible_symlink_target(target_accessible)
+    real_target_accessible = os.path.realpath(target_accessible) if target_exists else target_accessible
+    real_target_abs = symlink_target_abs or to_user_visible_path(real_target_accessible)
+
+    if not target_exists and not target_lexists:
         raise FileNotFoundError(f"Path does not exist: {path}")
-    
+
     if not os.path.isdir(workspace_root_accessible):
         raise ValueError(f"workspace_root does not exist: {workspace_root}")
     
@@ -301,8 +340,9 @@ def normalize_path_for_project(
     # BATI container. That keeps outputs such as makeblastdb indexes next to
     # the user's selected project file path.
     try:
-        rel = os.path.relpath(target_abs, workspace_root)
-        real_rel = os.path.relpath(real_target_accessible, workspace_root_real_accessible)
+        rel = os.path.relpath(target_accessible, workspace_root_accessible)
+        real_rel_path = to_container_accessible_path(real_target_abs)
+        real_rel = os.path.relpath(real_rel_path, workspace_root_real_accessible)
         target_inside_workspace = rel == "." or not rel.startswith("..")
         real_target_inside_workspace = real_rel == "." or not real_rel.startswith("..")
         if target_inside_workspace:
@@ -320,7 +360,7 @@ def normalize_path_for_project(
     
     # Generate UUID and symlink name
     uuid = get_or_create_external_mount_uuid(workspace_root, real_target_abs)
-    folder_name = os.path.basename(target_abs.rstrip(os.sep))
+    folder_name = _basename(target_abs.rstrip("/\\"))
     symlink_name = f"{folder_name}_{uuid}"
     
     # Create symlink in project folder
@@ -348,7 +388,7 @@ def resolve_path(path_value: str, workspace_root: Optional[str] = None) -> str:
         settings = get_settings()
         workspace_root = os.path.abspath(settings.workspace_dir)
     else:
-        workspace_root = os.path.abspath(workspace_root)
+        workspace_root = to_container_accessible_path(workspace_root)
         
     if os.path.isabs(path_value):
         return os.path.normpath(to_container_accessible_path(path_value))
@@ -361,7 +401,7 @@ def resolve_path(path_value: str, workspace_root: Optional[str] = None) -> str:
         if os.path.lexists(projects_path):
             return os.path.realpath(projects_path)
 
-    return os.path.normpath(to_container_accessible_path(os.path.join(workspace_root, path_value)))
+    return os.path.normpath(os.path.join(workspace_root, path_value))
 
 
 def get_all_external_mounts(workspace_root: str) -> dict[str, str]:
@@ -371,7 +411,7 @@ def get_all_external_mounts(workspace_root: str) -> dict[str, str]:
     Returns:
         dict mapping UUID → absolute path
     """
-    workspace_abs = os.path.abspath(workspace_root)
+    workspace_abs = _norm_config_path(workspace_root)
     result = {}
     
     for (ws_root, ext_path), uuid in _EXTERNAL_MOUNT_REGISTRY.items():
@@ -429,10 +469,13 @@ def to_container_path(
         settings = get_settings()
         workspace_root = os.path.abspath(settings.workspace_dir)
     else:
-        workspace_root = os.path.abspath(workspace_root)
+        workspace_root = to_container_accessible_path(workspace_root)
     
     # Clean up the path
     clean_rel = rel_path.replace("\\", "/").lstrip("/")
+    external_key = clean_rel.rstrip("/")
+    if external_mounts and external_key in external_mounts:
+        return f"/home/test/workspace/{clean_rel}"
     
     # Check if this path contains a symlink to an external folder
     # Symlinks are in pattern: projects/{project_name}/{symlink_name}_{uuid}/
