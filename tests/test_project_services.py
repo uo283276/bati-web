@@ -24,6 +24,7 @@ from apps.api.bati_api.services.project_service import (
     run_project_summary,
 )
 from apps.api.bati_api.services.project_state_service import (
+    get_all_bsniffer_genes,
     get_project_state_path,
     mark_genetuner_completed,
     mark_genetuner_started,
@@ -184,6 +185,20 @@ class ProjectServiceTests(unittest.TestCase):
         self.assertIn("geneA_pseudo", updated_state["genes"])
         self.assertNotIn("geneA", updated_state["genes"])
         self.assertIn("geneA_pseudo", updated_state["genes"]["geneA_pseudo"]["xml_path"])
+
+    def test_bsniffer_genes_use_natural_sorting(self) -> None:
+        create_gt_project(self._create_project_inputs())
+        tbn_dir = self.project_workspace / "tbn"
+        for name in ("oryLat1_hcXA_10", "oryLat1_hcXA_2", "oryLat1_hcXA_9"):
+            (tbn_dir / f"{name}.tbn").write_text(f"{name}\n", encoding="utf-8")
+
+        genes = get_all_bsniffer_genes("demo")
+
+        self.assertEqual([gene["name"] for gene in genes], [
+            "oryLat1_hcXA_2",
+            "oryLat1_hcXA_9",
+            "oryLat1_hcXA_10",
+        ])
 
     def test_registry_file_is_created_in_projects_dir(self) -> None:
         missing_workspace = self.root / "missing-default-workspace"

@@ -15,6 +15,14 @@ from .workspace_service import resolve_path
 # Internal helpers
 # -----------------------------
 
+def _natural_sort_key(value: str) -> list[tuple[int, Any]]:
+    """Sort strings so numeric suffixes compare by number, not text."""
+    return [
+        (1, int(part)) if part.isdigit() else (0, part.lower())
+        for part in re.split(r"(\d+)", value)
+    ]
+
+
 def get_project_state_path(project_name: str) -> str:
     """Return the workflow-state JSON path for a project."""
     base_name = validate_project_name(project_name)
@@ -198,8 +206,8 @@ def get_all_bsniffer_genes(project_name: str) -> list[dict[str, Any]]:
                 "genetuner_started": bool(state.get("genetuner_started")),
             })
             
-    # Sort alphabetically for easier navigation
-    gene_list.sort(key=lambda x: x["name"])
+    # Sort naturally for easier navigation: gene_9 before gene_10.
+    gene_list.sort(key=lambda x: _natural_sort_key(x["name"]))
     return gene_list
 
 

@@ -373,10 +373,12 @@
     loader.classList.add('invisible');
   }
 
-  function promptAction(actionKey, promptText) {
+  function promptAction(actionKey, promptText, options = {}) {
     const val = prompt(promptText);
-    if (val !== null && val.trim() !== '') {
-      sendAction(`${actionKey}:${val.trim()}`);
+    if (val === null) return;
+    const trimmed = val.trim();
+    if (trimmed !== '' || options.allowEmpty) {
+      sendAction(`${actionKey}:${trimmed}`);
     }
   }
 
@@ -939,7 +941,7 @@
       e.preventDefault();
       const mapped = keyMap[e.key];
       if (mapped === 'w') {
-        promptAction('w', 'Enter warning message for current exon:');
+        promptAction('w', 'Enter warning message for current exon:', { allowEmpty: true });
       } else {
         sendAction(mapped);
       }

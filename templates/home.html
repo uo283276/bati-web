@@ -271,6 +271,36 @@
     {% endif %}
   </div>
 
+  <section class="rounded-2xl border border-line bg-panel shadow-soft p-6">
+    <div class="flex flex-col gap-1">
+      <h3 class="text-base font-semibold">Useful links</h3>
+      <p class="text-sm text-muted">Quick access to external tools for annotation checks.</p>
+    </div>
+
+    <div class="mt-4 grid gap-3 md:grid-cols-2">
+      <p class="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+        Need to inspect genome annotations?
+        <a href="https://www.ensembl.org/index.html?redirect=no" target="_blank" rel="noopener noreferrer"
+          class="font-semibold text-blue-700 hover:text-blue-800 hover:underline">Ensembl</a>
+      </p>
+      <p class="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+        Need to compare sequences?
+        <a href="https://blast.ncbi.nlm.nih.gov/Blast.cgi" target="_blank" rel="noopener noreferrer"
+          class="font-semibold text-blue-700 hover:text-blue-800 hover:underline">BLAST tool</a>
+      </p>
+      <p class="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+        Need to check alignments?
+        <a href="https://degradome.uniovi.es/cgi-bin/vqf/alig.cgi" target="_blank" rel="noopener noreferrer"
+          class="font-semibold text-blue-700 hover:text-blue-800 hover:underline">Alignment tool</a>
+      </p>
+      <p class="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+        Need to estimate divergence times?
+        <a href="https://timetree.org" target="_blank" rel="noopener noreferrer"
+          class="font-semibold text-blue-700 hover:text-blue-800 hover:underline">TimeTree</a>
+      </p>
+    </div>
+  </section>
+
   <div class="grid gap-6 lg:grid-cols-2">
     <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
       <h3 class="text-base font-semibold">System checks</h3>

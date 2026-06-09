@@ -27,7 +27,7 @@
     </div>
   </div>
 
-  <div class="flex flex-col xl:flex-row gap-4" style="min-height: 0">
+  <div class="flex flex-col xl:flex-row gap-6" style="min-height: 0">
 
     <!-- Viewport Container -->
     <div
@@ -186,7 +186,7 @@
       </div>
 
       <div class="border-t border-line pt-4 flex flex-col gap-2">
-        <button onclick="promptAction('w', 'Enter warning message (leave empty to clear):')"
+        <button onclick="promptAction('w', 'Enter warning message (leave empty to clear):', { allowEmpty: true })"
           class="px-3 py-2 border border-line bg-white rounded-lg text-sm text-slate-700 hover:bg-slate-50 w-full text-left transition shadow-sm font-medium flex justify-between items-center">
           Add Warning
           <span
@@ -346,5 +346,5 @@
   </div>
 </div>
 
-<script src="{{ url_for('scripts', path='genetuner_view.js') }}?v=no-pos-readout-1" defer data-gt-filename="{{ gt_filename }}" data-gene="{{ gene }}"></script>
+<script src="{{ url_for('scripts', path='genetuner_view.js') }}?v=empty-warning-1" defer data-gt-filename="{{ gt_filename }}" data-gene="{{ gene }}"></script>
 {% endblock %}
