@@ -23,6 +23,13 @@ templates = Jinja2Templates(directory="templates")
 router = APIRouter()
 
 
+def _new_project_error_redirect(message: str, **prefill: str) -> RedirectResponse:
+    import urllib.parse
+
+    params = urllib.parse.urlencode({"error": message, **prefill})
+    return RedirectResponse(url=f"/projects/new?{params}", status_code=HTTP_303_SEE_OTHER)
+
+
 @router.get("/projects/new", response_class=HTMLResponse)
 def new_project_form(request: Request):
     ensure_workspace_structure()
@@ -191,24 +198,22 @@ def create_project_route(
         
         # If any gene failed, abort project creation and redirect back with error
         if warnings:
-            import urllib.parse
             error_msg = " | ".join(warnings)
-            params = urllib.parse.urlencode({
-                "error": error_msg,
-                "sequence_mode": sequence_mode,
-                "project_name": project_name,
-                "workspace_root": workspace_root,
-                "results_path": results_path,
-                "tbn_path": tbn_path,
-                "aa_ext": aa_ext,
-                "nt_ext": nt_ext,
-                "dbpath": dbpath,
-                "ensembl_species": ensembl_species,
-                "ensembl_genes": ensembl_genes,
-                "ensembl_prots_path": ensembl_prots_path,
-                "ensembl_nucs_path": ensembl_nucs_path,
-            })
-            return RedirectResponse(url=f"/projects/new?{params}", status_code=HTTP_303_SEE_OTHER)
+            return _new_project_error_redirect(
+                error_msg,
+                sequence_mode=sequence_mode,
+                project_name=project_name,
+                workspace_root=workspace_root,
+                results_path=results_path,
+                tbn_path=tbn_path,
+                aa_ext=aa_ext,
+                nt_ext=nt_ext,
+                dbpath=dbpath,
+                ensembl_species=ensembl_species,
+                ensembl_genes=ensembl_genes,
+                ensembl_prots_path=ensembl_prots_path,
+                ensembl_nucs_path=ensembl_nucs_path,
+            )
 
     try:
         create_gt_project(
@@ -225,12 +230,25 @@ def create_project_route(
             )
         )
         logger.info("[CREATE-PROJECT] Successfully created project")
-    except ValueError as e:
-        logger.error(f"[CREATE-PROJECT] ValueError: {e}")
-        raise HTTPException(status_code=400, detail=str(e))
-    except FileExistsError as e:
-        logger.error(f"[CREATE-PROJECT] FileExistsError: {e}")
-        raise HTTPException(status_code=400, detail=str(e))
+    except (ValueError, FileExistsError, FileNotFoundError, PermissionError, OSError) as e:
+        logger.error(f"[CREATE-PROJECT] Project creation failed: {e}")
+        return _new_project_error_redirect(
+            str(e),
+            sequence_mode=sequence_mode,
+            project_name=project_name,
+            workspace_root=workspace_root,
+            results_path=results_path,
+            tbn_path=tbn_path,
+            prots_path=prots_path,
+            nucs_path=nucs_path,
+            aa_ext=aa_ext,
+            nt_ext=nt_ext,
+            dbpath=dbpath,
+            ensembl_species=ensembl_species,
+            ensembl_genes=ensembl_genes,
+            ensembl_prots_path=ensembl_prots_path,
+            ensembl_nucs_path=ensembl_nucs_path,
+        )
 
     return RedirectResponse(url="/", status_code=HTTP_303_SEE_OTHER)
 

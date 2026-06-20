@@ -330,6 +330,11 @@ def normalize_path_for_project(
 
     if not target_exists and not target_lexists:
         raise FileNotFoundError(f"Path does not exist: {path}")
+    if target_lexists and not target_exists:
+        raise ValueError(
+            f"Path is a broken or inaccessible symlink: {path}. "
+            "On Windows, select the real file or folder inside the mounted BATI workspace instead."
+        )
 
     if not os.path.isdir(workspace_root_accessible):
         raise ValueError(f"workspace_root does not exist: {workspace_root}")

@@ -38,8 +38,18 @@
             <span class="text-xs font-semibold uppercase tracking-wide text-slate-400">Nucleotide Sequence</span>
             <span id="mode-indicator"
               class="text-[10px] font-mono px-2 py-0.5 rounded-full border border-slate-700 text-slate-400">Normal</span>
+            <span id="strand-indicator"
+              class="text-[10px] font-mono px-2 py-0.5 rounded-full border border-slate-700 text-slate-400">Strand: ?</span>
           </div>
           <div class="flex shrink-0 items-center gap-2">
+          <button onclick="copyVisibleSequence()" id="copy-visible-toggle"
+            class="shrink-0 text-[11px] font-bold tracking-wide uppercase px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md border border-slate-700 transition">
+            Copy Visible DNA
+          </button>
+          <button onclick="toggleReferenceProtein()" id="reference-protein-toggle"
+            class="shrink-0 text-[11px] font-bold tracking-wide uppercase px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md border border-slate-700 transition">
+            Ref Protein
+          </button>
           <button onclick="toggleAAGuide()" id="aa-guide-toggle"
             class="shrink-0 text-[11px] font-bold tracking-wide uppercase px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md border border-slate-700 transition">
             AA Guide
@@ -346,5 +356,5 @@
   </div>
 </div>
 
-<script src="{{ url_for('scripts', path='genetuner_view.js') }}?v=empty-warning-1" defer data-gt-filename="{{ gt_filename }}" data-gene="{{ gene }}"></script>
+<script src="{{ url_for('scripts', path='genetuner_view.js') }}?v=strand-copy-refprotein-2" defer data-gt-filename="{{ gt_filename }}" data-gene="{{ gene }}"></script>
 {% endblock %}

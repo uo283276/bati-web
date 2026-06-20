@@ -12,6 +12,14 @@ from ..services.workspace_service import (
 router = APIRouter()
 
 
+def _is_relative_to(path: str, root: str) -> bool:
+    try:
+        common = os.path.commonpath([os.path.abspath(path), os.path.abspath(root)])
+    except ValueError:
+        return False
+    return common == os.path.abspath(root)
+
+
 @router.get("/list")
 def list_directory(path: str | None = Query(None, description="Path to browse")):
     """List a browsable host/container directory without mounting it into BATI."""
@@ -21,7 +29,11 @@ def list_directory(path: str | None = Query(None, description="Path to browse"))
     if not path:
         path = settings.workspace_dir
 
+    browse_root = os.path.abspath(to_container_accessible_path(settings.workspace_dir))
     path = os.path.abspath(to_container_accessible_path(path))
+
+    if not _is_relative_to(path, browse_root):
+        raise HTTPException(status_code=403, detail="Cannot browse outside the configured workspace")
 
     if not os.path.exists(path):
         raise HTTPException(status_code=404, detail="Path does not exist")
@@ -54,16 +66,14 @@ def list_directory(path: str | None = Query(None, description="Path to browse"))
     # Sort: directories first, then alphabetically
     items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
 
-    parent_dir = os.path.dirname(path)
     visible_path = to_user_visible_path(path)
-    visible_parent = to_user_visible_path(parent_dir) if parent_dir != path else None
+    parent_dir = os.path.dirname(path)
+    visible_parent = None
+    if parent_dir != path and _is_relative_to(parent_dir, browse_root):
+        visible_parent = to_user_visible_path(parent_dir)
 
     # Calculate if the path is inside the workspace for relative determination (informational)
-    try:
-        rel_to_workspace = os.path.relpath(path, settings.workspace_dir)
-        is_in_workspace = not rel_to_workspace.startswith("..")
-    except ValueError:
-        is_in_workspace = False
+    is_in_workspace = _is_relative_to(path, browse_root)
 
     current_rel_path = normalize_path(path, is_dir=True)
 

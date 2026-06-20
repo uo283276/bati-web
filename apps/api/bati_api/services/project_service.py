@@ -598,6 +598,26 @@ def _ensure_initial_project_state(project_name: str) -> str:
     return state_path
 
 
+def _normalize_project_path(
+    label: str,
+    path: str,
+    workspace_root: str,
+    project_folder: str,
+    *,
+    is_dir: bool,
+) -> tuple[str, tuple[str, str] | None]:
+    try:
+        return normalize_path_for_project(path, workspace_root, project_folder, is_dir=is_dir)
+    except ValueError as exc:
+        raise ValueError(f"{label}: {exc}") from exc
+    except FileNotFoundError as exc:
+        raise ValueError(f"{label} was not found or is not mounted in BATI Web: {path}") from exc
+    except PermissionError as exc:
+        raise ValueError(f"{label} cannot be read by BATI Web: {path}") from exc
+    except OSError as exc:
+        raise ValueError(f"{label} cannot be accessed by BATI Web: {path} ({exc})") from exc
+
+
 def create_gt_project(data: ProjectCreateInput) -> dict:
     """
     Create a new .gt project file with workspace root support.
@@ -632,20 +652,20 @@ def create_gt_project(data: ProjectCreateInput) -> dict:
     
     # Normalize paths with symlink support
     # Returns: (normalized_path, external_link_info) where external_link_info = (symlink_name, real_path)
-    res_path, res_external = normalize_path_for_project(
-        data.results_path, workspace_root, project_folder, is_dir=True
+    res_path, res_external = _normalize_project_path(
+        "Results folder", data.results_path, workspace_root, project_folder, is_dir=True
     )
-    tbn_path, tbn_external = normalize_path_for_project(
-        data.tbn_path, workspace_root, project_folder, is_dir=True
+    tbn_path, tbn_external = _normalize_project_path(
+        "tblastn folder", data.tbn_path, workspace_root, project_folder, is_dir=True
     )
-    prots_path, prots_external = normalize_path_for_project(
-        data.prots_path, workspace_root, project_folder, is_dir=True
+    prots_path, prots_external = _normalize_project_path(
+        "Protein sequences folder", data.prots_path, workspace_root, project_folder, is_dir=True
     )
-    nucs_path, nucs_external = normalize_path_for_project(
-        data.nucs_path, workspace_root, project_folder, is_dir=True
+    nucs_path, nucs_external = _normalize_project_path(
+        "Nucleotide sequences folder", data.nucs_path, workspace_root, project_folder, is_dir=True
     ) if data.nucs_path else ("", None)
-    db_path, db_external = normalize_path_for_project(
-        data.dbpath, workspace_root, project_folder, is_dir=False
+    db_path, db_external = _normalize_project_path(
+        "Database path", data.dbpath, workspace_root, project_folder, is_dir=False
     )
     
     # Collect external links

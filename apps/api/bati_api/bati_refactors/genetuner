@@ -553,6 +553,19 @@ sub export_web_state {
   my $web_msg = exists($hash->{'web_message'}) ? $hash->{'web_message'} : undef;
   delete $hash->{'web_message'};
 
+  my $query_sequence = "";
+  if (exists($hash->{'aafile'}) && $hash->{'aafile'} && -e $hash->{'aafile'}) {
+    if (open(my $qfh, '<', $hash->{'aafile'})) {
+      while (my $line = <$qfh>) {
+        chomp($line);
+        next if ($line =~ /^>/);
+        $line =~ s/\s+//g;
+        $query_sequence .= $line;
+      }
+      close($qfh);
+    }
+  }
+
   my @exons = ();
   if (exists($hash->{'features'}{'exon'})){
     foreach my $exon (sort { $a <=> $b } keys %{ $hash->{'features'}{'exon'} }) {
@@ -627,6 +640,7 @@ sub export_web_state {
     'current_position' => $hash->{'cpos'},
     'current_real_position' => realpos($hash, $hash->{'cpos'}),
     'query_length' => $hash->{'qlength'},
+    'query_sequence' => $query_sequence,
     'strand' => $hash->{'strand'},
     'step' => $hash->{'step'},
     'contig' => {

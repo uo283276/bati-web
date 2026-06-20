@@ -10,15 +10,19 @@
   const msgEl = document.getElementById('gt-messages');
   const seqContainer = document.getElementById('sequence-container');
   const modeIndicator = document.getElementById('mode-indicator');
+  const strandIndicator = document.getElementById('strand-indicator');
   const aaExtensionDisplay = document.getElementById('aa-extension-display');
   const aaGuideToggle = document.getElementById('aa-guide-toggle');
+  const referenceProteinToggle = document.getElementById('reference-protein-toggle');
 
   let currentState = null;
   let showOtherFrames = false;
+  let showReferenceProtein = localStorage.getItem('bati.showReferenceProtein') === 'true';
   let isExiting = false;
   let saveTimeout = null;
   let isColorblindMode = false;
   let showAAGuide = localStorage.getItem('bati.showAAGuide') === 'true';
+  let lastRenderedRange = { start: 0, end: 0 };
 
   function applyAAGuideVisibility() {
     if (!aaExtensionDisplay || !aaGuideToggle) return;
@@ -36,6 +40,65 @@
   }
 
   window.toggleAAGuide = toggleAAGuide;
+
+  function buttonClass(active) {
+    return active
+      ? 'shrink-0 text-[11px] font-bold tracking-wide uppercase px-3 py-1 bg-emerald-900/40 hover:bg-emerald-900/60 text-emerald-300 rounded-md border border-emerald-700 transition'
+      : 'shrink-0 text-[11px] font-bold tracking-wide uppercase px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md border border-slate-700 transition';
+  }
+
+  function applyReferenceProteinVisibility() {
+    if (!referenceProteinToggle) return;
+    referenceProteinToggle.className = buttonClass(showReferenceProtein);
+  }
+
+  function toggleReferenceProtein() {
+    showReferenceProtein = !showReferenceProtein;
+    localStorage.setItem('bati.showReferenceProtein', showReferenceProtein ? 'true' : 'false');
+    applyReferenceProteinVisibility();
+    renderSequence();
+  }
+
+  window.toggleReferenceProtein = toggleReferenceProtein;
+
+  function fallbackCopy(text) {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    textarea.remove();
+    return ok;
+  }
+
+  async function copyText(text, label) {
+    if (!text) {
+      msgEl.innerText = `Nothing to copy for ${label}.`;
+      return;
+    }
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else if (!fallbackCopy(text)) {
+        throw new Error('Clipboard copy failed');
+      }
+      msgEl.innerText = `Copied ${label}.`;
+    } catch (e) {
+      console.error(e);
+      msgEl.innerText = `Could not copy ${label}.`;
+    }
+  }
+
+  function copyVisibleSequence() {
+    if (!currentState?.full_seq) return copyText('', 'visible DNA');
+    const { start, end } = lastRenderedRange;
+    copyText(currentState.full_seq.substring(start, end).toUpperCase(), 'visible DNA');
+  }
+
+  window.copyVisibleSequence = copyVisibleSequence;
 
   function toggleColorblindMode() {
     isColorblindMode = !isColorblindMode;
@@ -260,6 +323,16 @@
       ? ` outside 1-${queryLength}`
       : '';
     return `${source} ~${projection.aa}${frame}${outside}`;
+  }
+
+  function queryProteinAt(internalPos) {
+    const sequence = currentState?.query_sequence || '';
+    if (!sequence) return '';
+    const projected = findBestAAProjection(internalPos);
+    if (!projected || !projected.direct || projected.frameOffset !== 0) return '';
+    const aaIndex = Math.round(projected.aa) - 1;
+    if (aaIndex < 0 || aaIndex >= sequence.length) return '';
+    return sequence[aaIndex] || '';
   }
 
   function activeExon() {
@@ -496,6 +569,14 @@
       modeIndicator.className = 'text-[10px] font-mono px-2 py-0.5 rounded-full border border-slate-700 text-slate-400';
     }
 
+    if (strandIndicator) {
+      const strandLabel = Number(state.strand) === -1 ? '-' : '+';
+      strandIndicator.textContent = `Strand: ${strandLabel}`;
+      strandIndicator.className = Number(state.strand) === -1
+        ? 'text-[10px] font-mono px-2 py-0.5 rounded-full border border-amber-700 text-amber-300 bg-amber-900/30'
+        : 'text-[10px] font-mono px-2 py-0.5 rounded-full border border-emerald-700 text-emerald-300 bg-emerald-900/30';
+    }
+
     updateAAGuide();
     renderSequence();
   }
@@ -562,6 +643,7 @@
     if (endIdx - startIdx < VIEWPORT_BP && startIdx > 0) {
       startIdx = Math.max(0, endIdx - VIEWPORT_BP);
     }
+    lastRenderedRange = { start: startIdx, end: endIdx };
 
     const slice = currentState.full_seq.substring(startIdx, endIdx).toUpperCase();
     const fullUpper = currentState.full_seq.toUpperCase();
@@ -732,6 +814,11 @@
         const isStop = (aa === '*');
         const aaClass = isStop ? 'text-red-400 font-black' : otherColors[oi];
         aaHtml += `<div class="aa-row ${aaClass} text-[10px] font-bold font-mono leading-none h-3" style="${otherVis}">${aa}</div>`;
+      }
+
+      if (showReferenceProtein) {
+        const refAA = queryProteinAt(internalPos) || '\u00A0';
+        aaHtml += `<div class="aa-row text-violet-300 text-[10px] font-bold font-mono leading-none h-3" title="Reference protein">${refAA}</div>`;
       }
 
       let titleAttr = `Bio: ${bioPos}`;
@@ -989,5 +1076,6 @@
 
   // ===== Boot =====
   applyAAGuideVisibility();
+  applyReferenceProteinVisibility();
   updateViewportBP();
   startSession();

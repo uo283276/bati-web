@@ -7,7 +7,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi import HTTPException
+
 from apps.api.bati_api.services.container_service import _external_mount_destination
+from apps.api.bati_api.routes.local_fs import list_directory
 from apps.api.bati_api.routes.bgmix import _copy_bgmix_output_to_results, _find_blast_summary_path
 from apps.api.bati_api.services.gt_service import get_tbn_dir, read_gt
 from apps.api.bati_api.services.project_service import (
@@ -309,6 +312,34 @@ class ProjectServiceTests(unittest.TestCase):
                 get_project_metadata("win_demo")["workspace_root"],
                 r"C:\Users\maria\BATI-data",
             )
+
+    def test_file_browser_stops_at_mapped_windows_workspace_root(self) -> None:
+        mount_root = self.root / "host-workspace"
+        projects_dir = self.root / "bati-projects"
+        inputs_dir = mount_root / "inputs"
+        inputs_dir.mkdir(parents=True, exist_ok=True)
+
+        with patch.dict(
+            os.environ,
+            {
+                "WORKSPACE_DIR": str(mount_root),
+                "PROJECTS_DIR": str(projects_dir),
+                "PROJECTS_HOST_DIR": r"C:\Users\maria\BATI-projects",
+                "HOST_MOUNT_DIR": str(mount_root),
+                "HOST_ROOT_DIR": r"C:\Users\maria\BATI-data",
+            },
+        ):
+            root_listing = list_directory(None)
+            child_listing = list_directory(r"C:\Users\maria\BATI-data\inputs")
+
+            self.assertEqual(root_listing["current_path"], r"C:\Users\maria\BATI-data")
+            self.assertIsNone(root_listing["parent_path"])
+            self.assertEqual(child_listing["current_path"], r"C:\Users\maria\BATI-data\inputs")
+            self.assertEqual(child_listing["parent_path"], r"C:\Users\maria\BATI-data")
+
+            with self.assertRaises(HTTPException) as raised:
+                list_directory("/")
+            self.assertEqual(raised.exception.status_code, 403)
 
     @unittest.skipUnless(hasattr(os, "symlink"), "symlinks are not supported on this platform")
     def test_project_creation_tracks_workspace_symlink_targets_as_external_mounts(self) -> None:
