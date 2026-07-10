@@ -33,6 +33,7 @@ from apps.api.bati_api.services.project_state_service import (
     mark_genetuner_started,
 )
 from apps.api.bati_api.services.run_service import log_project_error
+from apps.api.bati_api.services.useful_links_service import add_useful_link, list_useful_links
 from apps.api.bati_api.services.workspace_service import (
     to_container_accessible_path,
     to_docker_host_path,
@@ -128,6 +129,22 @@ class ProjectServiceTests(unittest.TestCase):
 
         self.assertEqual(list_project_notes("demo"), [])
         self.assertEqual(get_project_metadata("demo")["project_notes"], [])
+
+    def test_useful_links_are_persisted_with_nickname(self) -> None:
+        link = add_useful_link("Genome Browser", "https://example.org/browser")
+
+        self.assertEqual(link.nickname, "Genome Browser")
+        self.assertEqual(link.url, "https://example.org/browser")
+        self.assertEqual(list_useful_links(), [link])
+
+    def test_useful_links_reject_duplicate_nickname_and_invalid_url(self) -> None:
+        add_useful_link("Genome Browser", "https://example.org/browser")
+
+        with self.assertRaisesRegex(ValueError, "nickname"):
+            add_useful_link("genome browser", "https://example.org/other")
+
+        with self.assertRaisesRegex(ValueError, "http:// or https://"):
+            add_useful_link("Local file", "file:///tmp/example.html")
 
     def test_project_errors_are_logged_inside_project_logs(self) -> None:
         create_gt_project(self._create_project_inputs())

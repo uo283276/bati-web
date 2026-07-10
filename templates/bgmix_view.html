@@ -9,8 +9,8 @@
     <div class="flex items-start justify-between gap-4">
       <div>
         <h2 class="text-lg font-semibold text-slate-900 flex items-center gap-2">
-            BGmix - Final Step
-            <span class="text-[10px] bg-amber-100 text-amber-700 font-mono px-2 py-0.5 rounded-full border border-amber-200">Final Step</span>
+            BGmix
+            <span class="text-[10px] bg-amber-100 text-amber-700 font-mono px-2 py-0.5 rounded-full border border-amber-200">Summary step</span>
         </h2>
         <p class="mt-1 text-sm text-slate-600">
           Generate blast summary from processed genes in project <strong class="text-slate-800">{{ project_name }}</strong>.
@@ -106,6 +106,14 @@
 
 </div>
 
-<script src="{{ url_for('scripts', path='bgmix_view.js') }}" defer data-project-name="{{ project_name }}" data-gt-filename="{{ gt_filename }}"></script>
+<script
+  src="{{ url_for('scripts', path='bgmix_view.js') }}?v=button-state-1"
+  defer
+  data-project-name="{{ project_name }}"
+  data-gt-filename="{{ gt_filename }}"
+  data-bgmix-started="{{ 'true' if bgmix_state.started else 'false' }}"
+  data-bgmix-completed="{{ 'true' if bgmix_state.completed else 'false' }}"
+  data-bgmix-status="{{ bgmix_state.status }}"
+></script>
 
 {% endblock %}

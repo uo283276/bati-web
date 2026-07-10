@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import os
 
-from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from starlette.status import HTTP_303_SEE_OTHER
 
 from ..services.gt_service import read_gt
 from ..services.project_service import (
@@ -14,6 +15,7 @@ from ..services.project_service import (
 )
 from ..services.project_state_service import get_all_bsniffer_genes, get_bgmix_state
 from ..services.run_service import log_project_error
+from ..services.useful_links_service import add_useful_link, list_useful_links
 from ..services.workspace_service import resolve_path
 
 templates = Jinja2Templates(directory="templates")
@@ -86,4 +88,30 @@ def home(request: Request):
             "summary_completed": summary_completed,
         })
 
-    return templates.TemplateResponse("home.html", {"request": request, "projects": projects})
+    useful_links = list_useful_links()
+
+    return templates.TemplateResponse(
+        "home.html",
+        {
+            "request": request,
+            "projects": projects,
+            "useful_links": useful_links,
+            "link_error": request.query_params.get("link_error", ""),
+        },
+    )
+
+
+@router.post("/useful-links")
+def add_useful_link_route(
+    nickname: str = Form(...),
+    url: str = Form(...),
+):
+    import urllib.parse
+
+    try:
+        add_useful_link(nickname, url)
+        location = "/?msg=" + urllib.parse.quote("Useful link added")
+    except ValueError as exc:
+        location = "/?link_error=" + urllib.parse.quote(str(exc))
+
+    return RedirectResponse(url=location, status_code=HTTP_303_SEE_OTHER)

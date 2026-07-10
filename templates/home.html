@@ -298,7 +298,34 @@
         <a href="https://timetree.org" target="_blank" rel="noopener noreferrer"
           class="font-semibold text-blue-700 hover:text-blue-800 hover:underline">TimeTree</a>
       </p>
+      {% for link in useful_links %}
+      <p class="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+        Custom link:
+        <a href="{{ link.url }}" target="_blank" rel="noopener noreferrer"
+          class="font-semibold text-blue-700 hover:text-blue-800 hover:underline">{{ link.nickname }}</a>
+      </p>
+      {% endfor %}
     </div>
+
+    <form action="/useful-links" method="post" class="mt-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto]">
+      <div>
+        <label for="useful-link-nickname" class="sr-only">Link nickname</label>
+        <input id="useful-link-nickname" name="nickname" required maxlength="60" placeholder="Nickname"
+          class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+      </div>
+      <div>
+        <label for="useful-link-url" class="sr-only">Link URL</label>
+        <input id="useful-link-url" name="url" type="url" required placeholder="https://example.org/tool"
+          class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+      </div>
+      <button type="submit"
+        class="rounded-lg border border-line bg-white px-4 py-2 text-sm font-medium hover:bg-slate-50">
+        Add link
+      </button>
+    </form>
+    {% if link_error %}
+    <p class="mt-2 text-sm text-red-700">{{ link_error }}</p>
+    {% endif %}
   </section>
 
   <div class="grid gap-6 lg:grid-cols-2">

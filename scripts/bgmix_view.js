@@ -1,13 +1,20 @@
-  const bgmixScript = document.currentScript || document.querySelector('script[src$="bgmix_view.js"]');
+  const bgmixScript = document.currentScript || document.querySelector('script[src*="bgmix_view.js"]');
   // Template values are passed through data attributes so this file can stay static.
   const gtFilename = bgmixScript?.dataset.gtFilename || "";
+  const initialBgmixStarted = bgmixScript?.dataset.bgmixStarted === "true";
+  const initialBgmixCompleted = bgmixScript?.dataset.bgmixCompleted === "true";
+  const initialBgmixStatus = bgmixScript?.dataset.bgmixStatus || "unknown";
   let currentSessionId = null;
   let pollingInterval = null;
 
-  async function startBgmix() {
+  function setRunButton(label, disabled = false) {
     const btn = document.getElementById("run-button");
-    btn.disabled = true;
-    btn.textContent = "Starting...";
+    btn.disabled = disabled;
+    btn.textContent = label;
+  }
+
+  async function startBgmix() {
+    setRunButton("Starting...", true);
 
     try {
       const response = await fetch(`/projects/${gtFilename}/bgmix/run`, {
@@ -35,8 +42,7 @@
     } catch (error) {
       console.error("Error starting BGmix:", error);
       updateStatus("error", `Error: ${error.message}`);
-      btn.disabled = false;
-      btn.textContent = "Run BGmix";
+      setRunButton("Run BGmix");
     }
   }
 
@@ -73,11 +79,13 @@
         
         if (data.status === "completed") {
           updateStatus("completed", "BGmix completed successfully!");
+          setRunButton("Run BGmix again");
           
           // Load and display result
           await loadAndDisplayResult();
         } else {
           updateStatus("error", `BGmix failed with status: ${data.status}`);
+          setRunButton("Run BGmix");
         }
       }
     } catch (error) {
@@ -159,3 +167,12 @@
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeOutputModal();
   });
+
+  if (initialBgmixCompleted) {
+    updateStatus("completed", "BGmix completed successfully!");
+    setRunButton("Run BGmix again");
+    loadAndDisplayResult();
+  } else if (initialBgmixStarted && initialBgmixStatus === "error") {
+    updateStatus("error", "BGmix failed in the previous run.");
+    setRunButton("Run BGmix");
+  }

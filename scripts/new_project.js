@@ -285,10 +285,14 @@
     const geneResultsDiv = document.getElementById('gene-autocomplete-results');
     const geneTextarea = document.getElementById('input-gene-list');
     let debounceTimeout = null;
+    let geneSearchRequestId = 0;
 
     if (geneSearchInput) {
         geneSearchInput.addEventListener('input', (e) => {
             const query = e.target.value.trim();
+            geneSearchRequestId += 1;
+            const requestId = geneSearchRequestId;
+
             if (query.length < 2) {
                 geneResultsDiv.classList.add('hidden');
                 return;
@@ -299,36 +303,82 @@
                 try {
                     await ensureSpeciesData();
                     const speciesValue = document.getElementById('input-species').value.trim();
-                    let url = `https://mygene.info/v3/query?q=${encodeURIComponent(query)}*&fetch_all=false&fields=symbol,name&size=10`;
                     
-                    if (speciesValue) {
-                        const taxids = speciesValue.split(',')
-                            .map(s => s.trim().toLowerCase())
-                            .map(s => speciesToTaxid[s])
-                            .filter(t => t);
-                        
-                        if (taxids.length > 0) {
-                            url += `&species=${encodeURIComponent(taxids.join(','))}`;
-                        } else {
-                            // Fallback if no taxids found yet (could be scientific names but MyGeneInfo is picky)
-                            url += `&species=${encodeURIComponent(speciesValue)}`;
-                        }
-                    }
-                    const res = await fetch(url);
-                    if (!res.ok) throw new Error('Network response was not ok');
-                    const data = await res.json();
-                    
-                    if (data.hits && data.hits.length > 0) {
-                        // Extract unique symbols
-                        const uniqueSymbols = [];
-                        const uniqueHits = [];
-                        for (const hit of data.hits) {
-                            if (hit.symbol && !uniqueSymbols.includes(hit.symbol)) {
-                                uniqueSymbols.push(hit.symbol);
-                                uniqueHits.push(hit);
+                    function buildGeneSearchUrl(searchQuery) {
+                        let url = `https://mygene.info/v3/query?q=${encodeURIComponent(searchQuery)}&fetch_all=false&fields=symbol,name&size=20`;
+
+                        if (speciesValue) {
+                            const taxids = speciesValue.split(',')
+                                .map(s => s.trim().toLowerCase())
+                                .map(s => speciesToTaxid[s])
+                                .filter(t => t);
+                            
+                            if (taxids.length > 0) {
+                                url += `&species=${encodeURIComponent(taxids.join(','))}`;
+                            } else {
+                                // Fallback if no taxids found yet (could be scientific names but MyGeneInfo is picky)
+                                url += `&species=${encodeURIComponent(speciesValue)}`;
                             }
                         }
 
+                        return url;
+                    }
+
+                    async function fetchGeneHits(searchQuery) {
+                        const url = buildGeneSearchUrl(searchQuery);
+                        const res = await fetch(url);
+                        if (!res.ok) throw new Error('Network response was not ok');
+                        const data = await res.json();
+                        return data.hits || [];
+                    }
+
+                    function geneHitRank(hit) {
+                        const normalizedQuery = query.toLowerCase();
+                        const symbol = (hit.symbol || '').toLowerCase();
+                        const name = (hit.name || '').toLowerCase();
+                        let rank = 10;
+
+                        if (symbol === normalizedQuery) rank = 0;
+                        else if (symbol.startsWith(normalizedQuery)) rank = 1;
+                        else if (symbol.includes(normalizedQuery)) rank = 2;
+                        else if (name.startsWith(normalizedQuery)) rank = 3;
+                        else if (name.includes(normalizedQuery)) rank = 4;
+
+                        if (symbol.startsWith('loc') && !normalizedQuery.startsWith('loc')) {
+                            rank += 20;
+                        }
+
+                        return rank;
+                    }
+
+                    const [symbolHits, broadHits] = await Promise.all([
+                        fetchGeneHits(`symbol:${query}*`),
+                        fetchGeneHits(`${query}*`)
+                    ]);
+                    const hitsBySymbol = new Map();
+
+                    [...symbolHits, ...broadHits].forEach(hit => {
+                        if (!hit.symbol) return;
+                        const key = hit.symbol.toLowerCase();
+                        const existing = hitsBySymbol.get(key);
+                        if (!existing || geneHitRank(hit) < geneHitRank(existing)) {
+                            hitsBySymbol.set(key, hit);
+                        }
+                    });
+
+                    const uniqueHits = Array.from(hitsBySymbol.values())
+                        .sort((a, b) => {
+                            const rankDiff = geneHitRank(a) - geneHitRank(b);
+                            if (rankDiff !== 0) return rankDiff;
+                            const lengthDiff = String(a.symbol).length - String(b.symbol).length;
+                            if (lengthDiff !== 0) return lengthDiff;
+                            return (b._score || 0) - (a._score || 0);
+                        })
+                        .slice(0, 10);
+
+                    if (requestId !== geneSearchRequestId) return;
+                    
+                    if (uniqueHits.length > 0) {
                         geneResultsDiv.innerHTML = uniqueHits.map(hit => `
                             <div class="px-3 py-2 cursor-pointer hover:bg-slate-50 border-b border-slate-100 last:border-0 gene-item" data-symbol="${hit.symbol}">
                                 <div class="font-medium text-slate-800">${hit.symbol}</div>
