@@ -5,13 +5,18 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 
 from apps.api.bati_api.services.container_service import _external_mount_destination
 from apps.api.bati_api.routes.local_fs import list_directory
-from apps.api.bati_api.routes.bgmix import _copy_bgmix_output_to_results, _find_blast_summary_path
+from apps.api.bati_api.routes.bgmix import (
+    _copy_bgmix_output_from_container,
+    _copy_bgmix_output_to_results,
+    _find_blast_summary_path,
+    _join_wrapped_blast_headers,
+)
 from apps.api.bati_api.services.gt_service import get_tbn_dir, read_gt
 from apps.api.bati_api.services.project_service import (
     ProjectCreateInput,
@@ -489,6 +494,66 @@ class ProjectServiceTests(unittest.TestCase):
         self.assertEqual(stored_path, str(expected_path))
         self.assertEqual(expected_path.read_text(encoding="utf-8"), "<html>generated</html>")
         self.assertEqual(_find_blast_summary_path("demo"), str(expected_path))
+
+    def test_bgmix_output_is_copied_without_web_annotations(self) -> None:
+        create_gt_project(self._create_project_inputs())
+        state_path = Path(get_project_state_path("demo"))
+        state_path.write_text(
+            json.dumps(
+                {
+                    "project_name": "demo",
+                    "genes": {
+                        "gene1": {
+                            "status": "accepted",
+                            "combination_hits": [3],
+                            "contig_tbn": "chr1",
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        generated_html = (
+            '<html><style>  .exon{\n    background-color: #ffff88;\n  }</style>'
+            '<div id="h_3chr1" class="exon">3  --&gt;  query <br /></div></html>'
+        )
+        generated_path = self.project_workspace / "projects" / "demo" / "blast_summary.html"
+        generated_path.parent.mkdir(parents=True, exist_ok=True)
+        generated_path.write_text(generated_html, encoding="utf-8")
+
+        stored_path = _copy_bgmix_output_to_results("demo", str(generated_path))
+
+        self.assertIsNotNone(stored_path)
+        self.assertEqual(Path(stored_path).read_text(encoding="utf-8"), generated_html)
+
+    @patch("subprocess.run")
+    def test_bgmix_container_copy_rejects_stale_root_summary(self, subprocess_run) -> None:
+        create_gt_project(self._create_project_inputs())
+        subprocess_run.side_effect = [
+            Mock(returncode=0),
+            Mock(returncode=0, stdout="100\n"),
+        ]
+
+        stored_path = _copy_bgmix_output_from_container("demo", "container", started_at=200)
+
+        self.assertIsNone(stored_path)
+        self.assertEqual(subprocess_run.call_count, 2)
+
+    def test_bgmix_header_normalization_joins_wrapped_blast_subjects(self) -> None:
+        blast_text = (
+            ">NC_088830.1 Poecilia reticulata chromosome 1, P_reticulata-male-v2, \n"
+            "whole genome shotgun sequence\n"
+            "Length=34604865\n\n"
+            " Score = 257 bits\n"
+        )
+
+        normalized = _join_wrapped_blast_headers(blast_text)
+
+        self.assertIn(
+            ">NC_088830.1 Poecilia reticulata chromosome 1, P_reticulata-male-v2, whole genome shotgun sequence\n",
+            normalized,
+        )
+        self.assertNotIn("P_reticulata-male-v2, \nwhole genome shotgun sequence", normalized)
 
     @patch("subprocess.run")
     @patch("apps.api.bati_api.services.bati_runner.ensure_patched_summary")

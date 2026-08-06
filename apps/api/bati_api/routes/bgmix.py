@@ -15,7 +15,6 @@ from ..services.bati_runner import (
 )
 from ..services.project_service import get_project_metadata
 from ..services.project_state_service import (
-    annotate_bgmix_html,
     mark_bgmix_started,
     record_bgmix_completion,
     get_bgmix_state,
@@ -51,6 +50,88 @@ def _get_project_results_dir(project_name: str) -> str | None:
         return None
 
 
+def _join_wrapped_blast_headers(text: str) -> str:
+    lines = text.splitlines()
+    output: list[str] = []
+    changed = False
+    index = 0
+
+    while index < len(lines):
+        line = lines[index]
+        if line.startswith(">") and index + 1 < len(lines):
+            continuation_index = index + 1
+            continuation: list[str] = []
+
+            while continuation_index < len(lines):
+                next_line = lines[continuation_index]
+                if next_line.startswith("Length="):
+                    break
+                if next_line.startswith(">") or next_line.startswith(" Score"):
+                    continuation = []
+                    break
+                if not next_line.strip():
+                    continuation = []
+                    break
+                continuation.append(next_line.strip())
+                continuation_index += 1
+
+            if continuation and continuation_index < len(lines) and lines[continuation_index].startswith("Length="):
+                header = " ".join([line[1:].rstrip(), *continuation]).strip()
+                output.append(f">{header}")
+                changed = True
+                index = continuation_index
+                continue
+
+        output.append(line)
+        index += 1
+
+    if not changed:
+        return text
+
+    trailing_newline = "\n" if text.endswith(("\n", "\r")) else ""
+    return "\n".join(output) + trailing_newline
+
+
+def _normalize_bgmix_tbn_headers(project_name: str) -> int:
+    """
+    Join wrapped BLAST subject headers before BGmix reads them.
+
+    BGmix compares the TBLASTN chromosome header with GeneTuner's XML
+    chromosome text. BLAST may wrap long headers over two lines, while
+    GeneTuner stores the full header in one XML value; joining the wrapped
+    header lets BGmix's own exon placement logic see the same key.
+    """
+    from ..services.gt_service import read_gt
+
+    metadata = get_project_metadata(project_name)
+    gt = read_gt(project_name)
+    tbn_path_rel = gt.get("tbnpath")
+    if not tbn_path_rel:
+        return 0
+
+    tbn_dir = resolve_path(tbn_path_rel, workspace_root=metadata.get("workspace_root"))
+    if not os.path.isdir(tbn_dir):
+        return 0
+
+    changed_files = 0
+    for filename in os.listdir(tbn_dir):
+        if not filename.endswith(".tbn"):
+            continue
+        path = os.path.join(tbn_dir, filename)
+        if not os.path.isfile(path):
+            continue
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            original = f.read()
+        normalized = _join_wrapped_blast_headers(original)
+        if normalized == original:
+            continue
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(normalized)
+        changed_files += 1
+
+    return changed_files
+
+
 def _copy_bgmix_output_to_results(project_name: str, source_path: str | None) -> str | None:
     if not source_path or not os.path.exists(source_path):
         return None
@@ -65,11 +146,15 @@ def _copy_bgmix_output_to_results(project_name: str, source_path: str | None) ->
         import shutil
 
         shutil.copy2(source_path, dest)
-    _annotate_bgmix_summary_file(project_name, dest)
     return dest
 
 
-def _copy_bgmix_output_from_container(project_name: str, container_name: str) -> str | None:
+def _copy_bgmix_output_from_container(
+    project_name: str,
+    container_name: str,
+    *,
+    started_at: float | None = None,
+) -> str | None:
     results_dir = _get_project_results_dir(project_name)
     if not results_dir:
         return None
@@ -82,6 +167,20 @@ def _copy_bgmix_output_from_container(project_name: str, container_name: str) ->
     if check.returncode != 0:
         return None
 
+    if started_at is not None:
+        stat = subprocess.run(
+            ["docker", "exec", container_name, "stat", "-c", "%Y", "/home/test/workspace/blast_summary.html"],
+            capture_output=True,
+            text=True,
+        )
+        if stat.returncode != 0:
+            return None
+        try:
+            if float(stat.stdout.strip()) < started_at - 1:
+                return None
+        except ValueError:
+            return None
+
     os.makedirs(results_dir, exist_ok=True)
     dest = os.path.join(results_dir, "blast_summary.html")
     subprocess.run(
@@ -90,23 +189,7 @@ def _copy_bgmix_output_from_container(project_name: str, container_name: str) ->
         capture_output=True,
         text=True,
     )
-    _annotate_bgmix_summary_file(project_name, dest)
     return dest
-
-
-def _annotate_bgmix_summary_file(project_name: str, summary_path: str | None) -> str | None:
-    if not summary_path or not os.path.exists(summary_path):
-        return summary_path
-
-    with open(summary_path, "r", encoding="utf-8", errors="replace") as f:
-        html = f.read()
-
-    annotated = annotate_bgmix_html(project_name, html)
-    if annotated != html:
-        with open(summary_path, "w", encoding="utf-8") as f:
-            f.write(annotated)
-
-    return summary_path
 
 
 def _find_blast_summary_path(project_name: str, *, started_at: float | None = None) -> str | None:
@@ -182,10 +265,16 @@ def _run_bgmix_background(project_name: str, gt_filename: str, session_id: str) 
             # Get final output
             final_output = session.transcript
             
-            # Try to find the generated blast_summary.html
-            summary_path = _copy_bgmix_output_from_container(project_name, session.container_name)
+            # Prefer the file BGmix wrote into the mounted project workspace.
+            # Falling back to docker cp is only for images that write outside
+            # the mounted results tree.
+            summary_path = _find_blast_summary_path(project_name, started_at=started_at)
             if not summary_path:
-                summary_path = _find_blast_summary_path(project_name, started_at=started_at)
+                summary_path = _copy_bgmix_output_from_container(
+                    project_name,
+                    session.container_name,
+                    started_at=started_at,
+                )
             stored_summary_path = _copy_bgmix_output_to_results(project_name, summary_path)
             
             # Record completion
@@ -254,6 +343,12 @@ def bgmix_run(gt_filename: str) -> JSONResponse:
             project_metadata = get_project_metadata(project_name)
         except (FileNotFoundError, Exception):
             project_metadata = None
+
+        try:
+            _normalize_bgmix_tbn_headers(project_name)
+        except Exception as exc:
+            log_project_error(project_name, context="bgmix.normalize_tbn_headers", error=exc)
+            raise HTTPException(status_code=500, detail=f"Failed to prepare TBN headers for BGmix: {str(exc)}")
         
         # Start BGmix session
         session_id, initial_transcript = start_bgmix_session(
@@ -347,7 +442,7 @@ def bgmix_result(gt_filename: str) -> JSONResponse:
         
         # Read the HTML file
         with open(summary_path, "r", encoding="utf-8", errors="replace") as f:
-            html_content = annotate_bgmix_html(project_name, f.read())
+            html_content = f.read()
         
         return JSONResponse({
             "status": "success",
@@ -371,8 +466,6 @@ def bgmix_download(gt_filename: str):
         if not summary_path or not os.path.exists(summary_path):
             raise HTTPException(status_code=404, detail="blast_summary.html not found")
 
-        _annotate_bgmix_summary_file(project_name, summary_path)
-        
         return FileResponse(
             summary_path,
             filename=f"blast_summary_{project_name}.html",
