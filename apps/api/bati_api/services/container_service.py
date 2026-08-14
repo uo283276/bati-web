@@ -156,6 +156,27 @@ def _bind_mount_args(source: str, target: str) -> list[str]:
     return ["--mount", f"type=bind,source={source},target={target}"]
 
 
+def _validate_host_bind_mapping(source_path: str, *, label: str) -> None:
+    """
+    Guard Docker-socket deployments from binding container-only paths.
+
+    When BATI Web runs in Docker with /var/run/docker.sock mounted, child
+    containers are created by the host Docker daemon. Bind sources therefore
+    must be host paths, not paths that only exist inside the web container.
+    """
+    if not os.path.exists("/.dockerenv"):
+        return
+
+    source_abs = os.path.abspath(source_path)
+    if source_abs.startswith(("/host-workspace", "/bati-projects")):
+        raise RuntimeError(
+            f"{label} is configured as {source_abs}, which is only visible inside "
+            "the BATI Web container. Set HOST_ROOT_DIR/HOST_MOUNT_DIR and "
+            "PROJECTS_HOST_DIR so BATI tool containers can access the matching "
+            "folders on the Docker host."
+        )
+
+
 def ensure_bati_container(
     workspace_root: Optional[str] = None,
     external_mounts: Optional[dict[str, str]] = None,
@@ -228,13 +249,18 @@ def ensure_bati_container(
     # apply the parent workspace mount after child mounts, hiding projects/.
     # Instead mount sources elsewhere and build /home/test/workspace from
     # symlinks inside the container.
-    cmd.extend(_bind_mount_args(to_docker_host_path(ws_root), "/home/test/project-workspace"))
-    cmd.extend(_bind_mount_args(to_docker_host_path(projects_dir), "/home/test/bati-projects"))
+    workspace_bind_source = to_docker_host_path(ws_root)
+    projects_bind_source = to_docker_host_path(projects_dir)
+    _validate_host_bind_mapping(workspace_bind_source, label="Workspace bind source")
+    _validate_host_bind_mapping(projects_bind_source, label="Projects bind source")
+    cmd.extend(_bind_mount_args(workspace_bind_source, "/home/test/project-workspace"))
+    cmd.extend(_bind_mount_args(projects_bind_source, "/home/test/bati-projects"))
     
     # Mount external folders if provided
     if external_mounts:
         for mount_key, external_path in external_mounts.items():
             external_abs = to_docker_host_path(external_path)
+            _validate_host_bind_mapping(external_abs, label=f"External bind source {mount_key}")
             destination = _external_mount_destination(mount_key)
             cmd.extend(_bind_mount_args(external_abs, destination))
     

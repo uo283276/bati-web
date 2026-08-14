@@ -295,6 +295,33 @@ class ProjectServiceTests(unittest.TestCase):
                 r"C:\Users\maria\BATI-projects\demo.gt",
             )
 
+    def test_host_workspace_translation_supports_macos_home_mounts(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "HOST_MOUNT_DIR": "/host-workspace",
+                "HOST_ROOT_DIR": "/Users/maria",
+                "PROJECTS_DIR": "/bati-projects",
+                "PROJECTS_HOST_DIR": "/Users/maria/BATI/bati-projects",
+            },
+        ):
+            self.assertEqual(
+                to_container_accessible_path("/Users/maria/Documents/BATI-data/inputs"),
+                "/host-workspace/Documents/BATI-data/inputs",
+            )
+            self.assertEqual(
+                to_user_visible_path("/host-workspace/Documents/BATI-data/inputs"),
+                "/Users/maria/Documents/BATI-data/inputs",
+            )
+            self.assertEqual(
+                to_docker_host_path("/bati-projects/demo.gt"),
+                "/Users/maria/BATI/bati-projects/demo.gt",
+            )
+            self.assertEqual(
+                to_docker_host_path("/host-workspace/Documents/BATI-data/ref.fa"),
+                "/Users/maria/Documents/BATI-data/ref.fa",
+            )
+
     def test_create_project_accepts_windows_paths_from_mapped_workspace(self) -> None:
         mount_root = self.root / "host-workspace"
         projects_dir = self.root / "bati-projects"

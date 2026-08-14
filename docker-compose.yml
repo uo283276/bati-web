@@ -2,15 +2,16 @@
 # BATI Web — Docker Compose
 #
 # Usage:
-#   export BATI_PROJECTS_PATH=/absolute/path/to/bati-projects
-#   export HOST_WORKSPACE=/absolute/path/to/browse
+#   export BATI_PROJECTS_PATH=/absolute/path/to/bati-projects  # optional
+#   export HOST_WORKSPACE=/absolute/path/to/browse             # optional
 #   curl -O https://raw.githubusercontent.com/YOUR_ORG/YOUR_REPO/main/bati-web/docker-compose.yml
 #   docker compose up -d
 #   open http://localhost:8000
 #
 # BATI_PROJECTS_PATH is the fixed app data folder. HOST_WORKSPACE is the host
-# folder exposed to Browse; project runs mount only each project root and the
-# external paths recorded in its metadata.
+# folder exposed to Browse. On macOS, the defaults use ~/BATI/bati-projects for
+# app data and the user's home folder for Browse, which matches Docker Desktop's
+# default file-sharing setup.
 # ─────────────────────────────────────────────────────────────────────────────
 
 services:
@@ -24,16 +25,16 @@ services:
       # Docker socket so bati-web can exec into the bati container
       - /var/run/docker.sock:/var/run/docker.sock
       # Fixed BATI project registry and project sidecars.
-      - ${BATI_PROJECTS_PATH:-${PWD}/bati-projects}:/bati-projects
+      - ${BATI_PROJECTS_PATH:-${HOME}/BATI/bati-projects}:/bati-projects
       # Mount one browsable host folder at a stable Linux path. This works
       # across Windows, macOS and Linux and avoids mounting the whole machine.
-      - ${HOST_WORKSPACE:-${PWD}}:/host-workspace
+      - ${HOST_WORKSPACE:-${HOME}}:/host-workspace
     environment:
       WORKSPACE_DIR: ${BROWSE_ROOT:-/host-workspace}
       PROJECTS_DIR: /bati-projects
-      PROJECTS_HOST_DIR: ${BATI_PROJECTS_PATH:-${PWD}/bati-projects}
+      PROJECTS_HOST_DIR: ${BATI_PROJECTS_PATH:-${HOME}/BATI/bati-projects}
       HOST_MOUNT_DIR: /host-workspace
-      HOST_ROOT_DIR: ${HOST_WORKSPACE:-${PWD}}
+      HOST_ROOT_DIR: ${HOST_WORKSPACE:-${HOME}}
       BATI_IMAGE: mohingudino/bati:multiv3
       # Optional: set BATI_PLATFORM=linux/amd64 if the BATI tool image is not
       # available for your native CPU architecture.

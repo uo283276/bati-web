@@ -38,12 +38,12 @@ docker compose up -d
 ```
 
 The launcher uses the published image `mgpereira/bati-web:latest`. The
-`bati-projects` folder next to the launcher stores only BATI project info.
-Input files and results can be selected elsewhere from the Browse dialog.
+`~/BATI/bati-projects` folder stores only BATI project info. Input files and
+results can be selected from the user's home folder in the Browse dialog.
 
-By default the launcher opens Browse in the folder where `docker compose up`
-is run. To expose a different host folder, set `HOST_WORKSPACE` before
-starting:
+By default on macOS and Linux, the launcher opens Browse at the user's home
+folder. To expose a narrower or different host folder, set `HOST_WORKSPACE`
+before starting:
 
 ```bash
 export HOST_WORKSPACE=/Users/name/Documents
@@ -65,6 +65,7 @@ docker run -d --name bati-web \
   -v "$HOME:/host-workspace" \
   -e WORKSPACE_DIR=/host-workspace \
   -e PROJECTS_DIR=/bati-projects \
+  -e PROJECTS_HOST_DIR="$HOME/BATI/bati-projects" \
   -e HOST_MOUNT_DIR=/host-workspace \
   -e HOST_ROOT_DIR="$HOME" \
   -e BATI_IMAGE=mohingudino/bati:multiv3 \
@@ -79,6 +80,8 @@ The backend reads configuration from environment variables:
   `./workspace` locally and `/host-workspace` in Docker Compose.
 - `PROJECTS_DIR`: fixed BATI projects-info folder containing the registry,
   `.gt` files, metadata, workflow state, and project-owned symlinks.
+- `PROJECTS_HOST_DIR`: host path for `PROJECTS_DIR` when BATI Web runs inside
+  Docker and talks to the host Docker socket. Required for direct `docker run`.
 - `BATI_IMAGE`: Docker image used for BATI tools. Defaults to
   `mohingudino/bati:multiv3`.
 - `BATI_PLATFORM`: optional platform override for BATI tool containers. Set it

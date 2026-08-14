@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import PlainTextResponse
 
 from ..services.bati_runner import run_shell, run_tbex_load
+from ..services.container_service import ensure_docker_available
 from ..services.project_service import get_project_metadata
 from ..services.run_service import log_project_error
 
@@ -47,6 +48,19 @@ def _run_tbex_background(project_name: str, gt_filename: str, job_id: str) -> No
             "stdout": "",
             "stderr": str(e),
         }
+
+
+@router.post("/docker-test")
+def docker_test():
+    try:
+        ensure_docker_available()
+    except Exception as exc:
+        return PlainTextResponse(
+            f"Docker test failed.\n\n{exc}",
+            status_code=500,
+        )
+
+    return PlainTextResponse("Docker is available to BATI Web.")
 
 
 @router.post("/bati-test")
