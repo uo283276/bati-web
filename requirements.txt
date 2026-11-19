@@ -4,3 +4,4 @@ pexpect==4.9.0
 jinja2==3.1.6
 python-multipart==0.0.22
 aiofiles
+requests==2.33.1

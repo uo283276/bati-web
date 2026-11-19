@@ -237,8 +237,10 @@ def _docker_exec_interactive_cmd(project_metadata: Optional[dict] = None) -> lis
         workspace_root=workspace_root,
         external_mounts=external_mounts,
     )
-    exec_flag = "-i" if Path("/.dockerenv").exists() else "-it"
-    return ["docker", "exec", exec_flag, "-w", "/home/test/workspace", container_name]
+    # Always request a TTY: pexpect gives the docker CLI a pseudo-terminal, and
+    # BSniffer's Term::Screen UI prints nothing without one (also when BATI Web
+    # itself runs inside Docker).
+    return ["docker", "exec", "-it", "-w", "/home/test/workspace", container_name]
 
 
 def _append_pexpect_output(session: BSnifferSession) -> None:

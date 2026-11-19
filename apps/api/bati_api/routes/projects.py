@@ -17,7 +17,11 @@ from ..services.project_service import (
 )
 from ..services.gt_service import read_gt
 from ..services.run_service import log_project_error
-from ..services.workspace_service import ensure_workspace_structure, resolve_path
+from ..services.workspace_service import (
+    ensure_workspace_structure,
+    resolve_path,
+    to_container_accessible_path,
+)
 
 templates = Jinja2Templates(directory="templates")
 router = APIRouter()
@@ -94,10 +98,13 @@ def create_project_route(
             logger.warning(f"[CREATE-PROJECT] {warning_msg}")
             # If there's a mismatch, we'll try to process what we can by zipping them
         
-        # Ensure output directories exist
-        os.makedirs(ensembl_prots_path, exist_ok=True)
-        if ensembl_nucs_path:
-            os.makedirs(ensembl_nucs_path, exist_ok=True)
+        # The form carries user-visible (host) paths; write through the paths
+        # this process can actually see (they differ when running in Docker).
+        prots_dir_fs = to_container_accessible_path(ensembl_prots_path)
+        nucs_dir_fs = to_container_accessible_path(ensembl_nucs_path) if ensembl_nucs_path else ""
+        os.makedirs(prots_dir_fs, exist_ok=True)
+        if nucs_dir_fs:
+            os.makedirs(nucs_dir_fs, exist_ok=True)
             
         def get_species_prefix(species_name: str) -> str:
             sn = species_name.strip().lower()
@@ -162,7 +169,7 @@ def create_project_route(
                         download_results[prefixed_gene] = gene_result
                         continue
                     
-                    prot_file = os.path.join(ensembl_prots_path, f"{prefixed_gene}.{aa_ext}")
+                    prot_file = os.path.join(prots_dir_fs, f"{prefixed_gene}.{aa_ext}")
                     with open(prot_file, "w") as f:
                         f.write(prot_seq)
                     gene_result["prot_file"] = prot_file
@@ -172,7 +179,7 @@ def create_project_route(
                     if ensembl_nucs_path:
                         nuc_seq = download_nucleotide_sequence(gene_id, prefixed_gene)
                         if nuc_seq:
-                            nuc_file = os.path.join(ensembl_nucs_path, f"{prefixed_gene}.{nt_ext}")
+                            nuc_file = os.path.join(nucs_dir_fs, f"{prefixed_gene}.{nt_ext}")
                             with open(nuc_file, "w") as f:
                                 f.write(nuc_seq)
                             gene_result["nuc_file"] = nuc_file

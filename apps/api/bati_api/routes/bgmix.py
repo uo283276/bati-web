@@ -20,7 +20,7 @@ from ..services.project_state_service import (
     get_bgmix_state,
 )
 from ..services.run_service import log_project_error
-from ..services.workspace_service import resolve_path
+from ..services.workspace_service import resolve_path, to_container_accessible_path
 
 templates = Jinja2Templates(directory="templates")
 router = APIRouter()
@@ -220,6 +220,8 @@ def _find_blast_summary_path(project_name: str, *, started_at: float | None = No
         metadata = {}
 
     project_root = metadata.get("workspace_root")
+    if isinstance(project_root, str) and project_root:
+        project_root = to_container_accessible_path(project_root)
     if isinstance(project_root, str) and project_root and os.path.isdir(project_root):
         workspace_root = os.path.abspath(project_root)
         candidates = [

@@ -16,11 +16,19 @@ class UsefulLink:
 
 
 def _links_path() -> str:
+    """Links are app data, so they live in the fixed projects-info folder."""
+    return os.path.join(get_settings().projects_dir, "useful_links.json")
+
+
+def _legacy_links_path() -> str:
+    """Older versions wrote links into WORKSPACE_DIR (the user's browse root)."""
     return os.path.join(get_settings().workspace_dir, "useful_links.json")
 
 
 def list_useful_links() -> list[UsefulLink]:
     path = _links_path()
+    if not os.path.exists(path):
+        path = _legacy_links_path()
     if not os.path.exists(path):
         return []
 
