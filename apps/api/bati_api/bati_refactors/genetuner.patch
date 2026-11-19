@@ -1,0 +1,370 @@
+--- genetuner.orig
++++ genetuner
+@@ -13,23 +13,78 @@
+ #require Term::Screen;
+ #use Win32::Console;
+ use strict;
++use JSON::PP;
+ 
+-my $terminal;
++package GT_Null_Screen;
+ 
+-eval 'require Term::Screen';
+-if ($@){
+-  eval 'use Win32::Console';
+-  if ($@){
+-    die("You need either Term::Screen in *nix systems or Win32::Console in Windows\n");
+-  }
+-  else{
+-    $terminal = GT_Win32_Screen->new();
+-  }
++sub new { bless {}, shift }
++sub initScr { return; }
++sub endScr { return; }
++sub showVS { return; }
++sub get_char { return ''; }
++sub message { return; }
++sub tprompt { return 'y'; }
++sub prompt_for_expression { return ''; }
++
++package GT_Web_Screen;
++
++sub new { bless {}, shift }
++sub initScr { return; }
++sub endScr { print "---WEBOUT_END---\n"; return; }
++sub showVS {
++    my ($self, $hash) = @_;
++    print main::export_web_state($hash);
++    print "\n---WEBOUT_SYNC---\n";
++    $| = 1; # flush stdout
+ }
+-else{
+-  $terminal = GT_Term_Screen->new();
++sub get_char {
++    my $self = shift;
++    my $line = <STDIN>;
++    return 'q' unless defined $line;
++    $line =~ s/\r?\n$//; # chomp
++    
++    # Handle composite commands from web UI
++    my %cmd_map = (
++        'ctrlz' => chr(26),
++        'ctrlf' => chr(6),
++        'ctrlb' => chr(2),
++        'ctrlg' => chr(7),
++    );
++
++    if ($line =~ /^([^:]+)\:(.*)$/) {
++        my ($cmd, $val) = ($1, $2);
++        $self->{'_last_prompt_val'} = $val;
++        return $cmd_map{$cmd} if exists $cmd_map{$cmd};
++        return $cmd;
++    }
++    
++    return $cmd_map{$line} if exists $cmd_map{$line};
++    return lc($line);
++}
++sub message {
++    my ($self, $hash, $msg) = @_;
++    $hash->{'web_message'} = $msg;
++}
++sub tprompt {
++    my ($self, $hash, $msg, $options) = @_;
++    return 'y';
++}
++sub prompt_for_expression {
++    my ($self, $hash, $msg) = @_;
++    if (exists $self->{'_last_prompt_val'}) {
++        my $val = $self->{'_last_prompt_val'};
++        delete $self->{'_last_prompt_val'};
++        return $val;
++    }
++    return '';
+ }
+ 
++
++package main;
++
++my $terminal;
++
++
+ my $bftr = vBIO::BATI->new('GeneTuner');
+ 
+ ####Global variables####
+@@ -78,6 +133,13 @@
+     if ($arg eq '--help' || $arg eq '-h'){
+       pod2usage(-verbose => 2);
+     }
++    elsif ($arg eq '--batch'){
++      $opts{'batch'} = 1;
++    }
++    elsif ($arg eq '--webout'){
++      $opts{'webout'} = 1;
++      $opts{'batch'} = 1;
++    }
+   }
+ }
+ 
+@@ -86,6 +148,28 @@
+ $settings_path = '' unless ($settings_path);
+ $file          = '' unless ($file);
+ 
++if ($opts{'batch'} && !$opts{'webout'}){
++  $terminal = GT_Null_Screen->new();
++}
++elsif ($opts{'webout'}){
++  $terminal = GT_Web_Screen->new();
++}
++else{
++  eval 'require Term::Screen';
++  if ($@){
++    eval 'use Win32::Console';
++    if ($@){
++      die("You need either Term::Screen in *nix systems or Win32::Console in Windows\n");
++    }
++    else{
++      $terminal = GT_Win32_Screen->new();
++    }
++  }
++  else{
++    $terminal = GT_Term_Screen->new();
++  }
++}
++
+ my $stag          = 1;
+ while ($stag) {
+   $stag          = 0;
+@@ -150,6 +234,18 @@
+ print OUT "Locked";
+ close OUT;
+ initVS( \%vs );
++
++# Removed early webout exit so it falls into the main interactive loop
++
++if ($opts{'batch'} && !$opts{'webout'}){
++  print "Running GeneTuner in batch mode...\n";
++  print "Setting splice frames. This may take a few minutes...\n";
++  set_splice_frames( \%vs );
++  print "Saving results...\n";
++  savegene( \%vs );
++  exit 0;
++}
++
+ $terminal->initScr();
+ $terminal->showVS( \%vs );
+ my $ch = '';
+@@ -436,7 +532,9 @@
+   if ($CURRENT_INFO && -e $CURRENT_INFO){
+     my $text = get_file_text($CURRENT_INFO);
+     if ($text eq 'Locked'){
+-      print "Unlocking current gene...\n";
++      unless ($opts{'webout'}){
++        print "Unlocking current gene...\n";
++      }
+       open (OUT, ">$CURRENT_INFO") or die ("Could not unlock current gene\n");
+       print OUT '';
+       close OUT;
+@@ -444,6 +542,122 @@
+   }
+ }
+ 
++sub export_web_state {
++  my $hash = shift;
++
++  refreshS($hash, 120, 20);
++  getcexon($hash) unless ($hash->{'step'} == 3);
++
++
++
++  my $web_msg = exists($hash->{'web_message'}) ? $hash->{'web_message'} : undef;
++  delete $hash->{'web_message'};
++
++  my $query_sequence = "";
++  if (exists($hash->{'aafile'}) && $hash->{'aafile'} && -e $hash->{'aafile'}) {
++    if (open(my $qfh, '<', $hash->{'aafile'})) {
++      while (my $line = <$qfh>) {
++        chomp($line);
++        next if ($line =~ /^>/);
++        $line =~ s/\s+//g;
++        $query_sequence .= $line;
++      }
++      close($qfh);
++    }
++  }
++
++  my @exons = ();
++  if (exists($hash->{'features'}{'exon'})){
++    foreach my $exon (sort { $a <=> $b } keys %{ $hash->{'features'}{'exon'} }) {
++      my $e = $hash->{'features'}{'exon'}{$exon};
++      my @warnings = ();
++      if (exists($e->{'warnings'})){
++        foreach my $w (sort { $a <=> $b } keys %{ $e->{'warnings'} }) {
++          push @warnings, $e->{'warnings'}{$w};
++        }
++      }
++      push @exons, {
++        'index' => 0 + $exon,
++        'from' => 0 + $e->{'from'},
++        'to' => 0 + $e->{'to'},
++        'spliced_from' => exists($e->{'spliced_from'}) ? 0 + $e->{'spliced_from'} : undef,
++        'spliced_to' => exists($e->{'spliced_to'}) ? 0 + $e->{'spliced_to'} : undef,
++        'warnings' => \@warnings,
++      };
++    }
++  }
++
++  my @tblastn_hits = ();
++  if (exists($hash->{'features'}{'tblastn'}{0}{'hits'})){
++    foreach my $hit (
++      sort {
++        $hash->{'features'}{'tblastn'}{0}{'hits'}{$a}{'from'} <=>
++        $hash->{'features'}{'tblastn'}{0}{'hits'}{$b}{'from'}
++      } keys %{ $hash->{'features'}{'tblastn'}{0}{'hits'} }
++    ) {
++      my $h = $hash->{'features'}{'tblastn'}{0}{'hits'}{$hit};
++      push @tblastn_hits, {
++        'index' => 0 + $hit,
++        'from' => 0 + $h->{'from'},
++        'to' => 0 + $h->{'to'},
++        'score' => $h->{'score'},
++        'expect' => $h->{'expect'},
++        'query_from' => exists($h->{'query'}{'from'}) ? 0 + $h->{'query'}{'from'} : undef,
++        'query_to' => exists($h->{'query'}{'to'}) ? 0 + $h->{'query'}{'to'} : undef,
++        'query_seq' => exists($h->{'query'}{'seq'}) ? $h->{'query'}{'seq'} : undef,
++        'template_seq' => exists($h->{'template'}{'seq'}) ? $h->{'template'}{'seq'} : undef,
++      };
++    }
++  }
++
++  my @blastn_hits = ();
++  if (exists($hash->{'features'}{'blastn'}{0}{'hits'})){
++    foreach my $hit (
++      sort {
++        $hash->{'features'}{'blastn'}{0}{'hits'}{$a}{'from'} <=>
++        $hash->{'features'}{'blastn'}{0}{'hits'}{$b}{'from'}
++      } keys %{ $hash->{'features'}{'blastn'}{0}{'hits'} }
++    ) {
++      my $h = $hash->{'features'}{'blastn'}{0}{'hits'}{$hit};
++      push @blastn_hits, {
++        'index' => 0 + $hit,
++        'from' => 0 + $h->{'from'},
++        'to' => 0 + $h->{'to'},
++        'score' => $h->{'score'},
++        'expect' => $h->{'expect'},
++        'query_from' => exists($h->{'query'}{'from'}) ? 0 + $h->{'query'}{'from'} : undef,
++        'query_to' => exists($h->{'query'}{'to'}) ? 0 + $h->{'query'}{'to'} : undef,
++        'query_seq' => exists($h->{'query'}{'seq'}) ? $h->{'query'}{'seq'} : undef,
++        'template_seq' => exists($h->{'template'}{'seq'}) ? $h->{'template'}{'seq'} : undef,
++      };
++    }
++  }
++
++  my %payload = (
++    'file' => $hash->{'file'},
++    'gname' => $hash->{'gname'},
++    'current_exon' => $hash->{'current_exon'},
++    'current_position' => $hash->{'cpos'},
++    'current_real_position' => realpos($hash, $hash->{'cpos'}),
++    'query_length' => $hash->{'qlength'},
++    'query_sequence' => $query_sequence,
++    'strand' => $hash->{'strand'},
++    'step' => $hash->{'step'},
++    'contig' => {
++      'chr' => $hash->{'contig'}{'chr'},
++      'from' => $hash->{'contig'}{'from'},
++      'to' => $hash->{'contig'}{'to'},
++    },
++    'full_seq' => $hash->{'seq'},
++    'web_message' => $web_msg,
++    'exons' => \@exons,
++    'tblastn_hits' => \@tblastn_hits,
++    'blastn_hits' => \@blastn_hits,
++  );
++
++  return JSON::PP->new->utf8->canonical->pretty->encode(\%payload);
++}
++
+ sub set_splice_frames {
+ 
+   # Decides the frame for each exon/intron and intron/exon boundary
+@@ -1557,6 +1771,7 @@
+     get_gene($hash);
+   }
+   getfromto( $hash, $CONTIG_OVERHANG );
++  $hash->{'contig'}{'chr'} = resolve_chromosome_name($hash->{'contig'}{'chr'});
+   $hash->{'strand'} =
+     ( $hash->{'contig'}{'from'} < $hash->{'contig'}{'to'} ) ? 1 : -1;
+   sort_exons($hash);
+@@ -1618,7 +1833,7 @@
+ #    'G' => -1,
+ #    'evalue' => -1,
+ #    'W' => 11,
+-    'seg' => 'no',
++    'dust' => 'no',
+     'evalue' => 10
+   );
+   %{ $hash->{'settings'}->{'tblastn'} } = %tdefault;
+@@ -2233,12 +2448,41 @@
+   my $command = $hash->{'p'} || 'tblastn';
+   delete($hash->{'p'});
+   foreach my $argument ( keys %$hash ) {
++    next if ($command eq 'blastn' && $argument eq 'seg');
++    next if ($command eq 'tblastn' && $argument eq 'dust');
+     $command .= " \-$argument $hash->{$argument}";
+   }
+   my $result = `$command`;
+   return $result;
+ }
+ 
++sub resolve_chromosome_name {
++  my $chr = shift;
++  return $chr unless ($s && $chr);
++  $chr =~ s/^>//;
++  $chr =~ s/^\s+//;
++  $chr =~ s/\s+$//;
++  return $chr if ($s->chrlen($chr));
++  my $token = $chr;
++  $token =~ s/\s.*$//;
++  return $token if ($token && $s->chrlen($token));
++  my $dbpath = $settings{'dbpath'};
++  if ($dbpath && -e $dbpath && open(my $fh, '<', $dbpath)) {
++    while (my $line = <$fh>) {
++      next unless ($line =~ /^>(.+)/);
++      my $header = $1;
++      $header =~ s/\s+$//;
++      if (index($header, $chr) == 0 || ($token && index($header, $token) == 0)) {
++        close($fh);
++        return $header if ($s->chrlen($header));
++        return $header;
++      }
++    }
++    close($fh);
++  }
++  return $chr;
++}
++
+ sub get_gene {
+ 
+   # Gets all of the previously stored information about the gene
+@@ -2283,6 +2527,8 @@
+         $temp->{'strand'} = 1;
+       }
+       my $c = $temp->{'chromosome'};
++      $c = resolve_chromosome_name($c);
++      $temp->{'chromosome'} = $c;
+       my $f = $temp->{'from'};
+       my $t = $temp->{'to'};
+       $temp->{'seq'} =$s->get_region($c, $f, $t);
+@@ -3629,9 +3875,10 @@
+ 
+  --help        print this help
+ 
+- =head1 OPTIONS
++=head1 OPTIONS
+ 
+-none implemented
++--batch        run without interactive terminal UI, compute splice frames and save outputs
++--webout       run without interactive terminal UI and print a JSON snapshot for the web app
+ 
+ =head1 FILES
+ 

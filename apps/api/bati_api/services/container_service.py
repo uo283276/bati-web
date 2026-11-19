@@ -30,6 +30,13 @@ from .workspace_service import (
 
 BATI_WORKDIR = "/home/test/workspace"
 
+# Bump this whenever the way BATI containers are set up changes (mounts,
+# scripts copied into them, ...). Containers created with another revision are
+# recreated, so long-lived containers never keep stale patched scripts.
+#   2: stop overriding the image's bsniffer and summary.pl
+BATI_CONTAINER_REVISION = "2"
+REVISION_LABEL = "bati-web.revision"
+
 
 def get_bati_container_name(
     workspace_root: Optional[str] = None,
@@ -133,6 +140,10 @@ def _container_matches_config(
 
     config = info.get("Config") or {}
     if config.get("WorkingDir") != expected_workdir:
+        return False
+    if (config.get("Labels") or {}).get(REVISION_LABEL) != BATI_CONTAINER_REVISION:
+        return False
+    if config.get("Image") != get_settings().bati_image:
         return False
 
     mounts = info.get("Mounts") or []
@@ -252,7 +263,10 @@ def ensure_bati_container(
     # Create container with volume mounts
     # The image's own WORKDIR is /home; set it explicitly so the container
     # matches _container_matches_config and is not recreated on every call.
-    cmd = ["run", "-d", "--name", name, "-w", BATI_WORKDIR]
+    cmd = [
+        "run", "-d", "--name", name, "-w", BATI_WORKDIR,
+        "--label", f"{REVISION_LABEL}={BATI_CONTAINER_REVISION}",
+    ]
 
     if settings.docker_platform:
         cmd.extend(["--platform", settings.docker_platform])

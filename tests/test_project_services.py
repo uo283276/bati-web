@@ -583,12 +583,10 @@ class ProjectServiceTests(unittest.TestCase):
         self.assertNotIn("P_reticulata-male-v2, \nwhole genome shotgun sequence", normalized)
 
     @patch("subprocess.run")
-    @patch("apps.api.bati_api.services.bati_runner.ensure_patched_summary")
     @patch("apps.api.bati_api.services.bati_runner._docker_exec_base_cmd")
     def test_run_project_summary_moves_summary_txt_to_results_folder(
         self,
         docker_exec_base_cmd,
-        ensure_patched_summary,
         subprocess_run,
     ) -> None:
         create_gt_project(self._create_project_inputs())
@@ -602,17 +600,15 @@ class ProjectServiceTests(unittest.TestCase):
 
         shell_command = subprocess_run.call_args.args[0][-1]
         self.assertEqual(result["status"], "success")
-        self.assertIn("perl /tmp/bati-summary.pl /home/test/workspace/projects/demo.gt", shell_command)
+        self.assertIn("perl /home/blib/lib/vBIO/summary.pl /home/test/workspace/projects/demo.gt", shell_command)
         self.assertIn("mv -f summary.txt /home/test/workspace/results/summary.txt", shell_command)
         self.assertNotIn("cd /home/test/workspace/results", shell_command)
 
     @patch("subprocess.run")
-    @patch("apps.api.bati_api.services.bati_runner.ensure_patched_summary")
     @patch("apps.api.bati_api.services.bati_runner._docker_exec_base_cmd")
     def test_run_project_summary_errors_when_summary_txt_is_missing(
         self,
         docker_exec_base_cmd,
-        ensure_patched_summary,
         subprocess_run,
     ) -> None:
         create_gt_project(self._create_project_inputs())

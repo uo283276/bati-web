@@ -864,7 +864,7 @@ def run_project_summary(project_name: str) -> dict:
     import shlex
     from ..settings import get_settings
     from .gt_service import read_gt
-    from .bati_runner import _docker_exec_base_cmd, ensure_patched_summary, to_container_path
+    from .bati_runner import BATI_SUMMARY_SCRIPT, _docker_exec_base_cmd, to_container_path
 
     name = validate_project_name(project_name)
     timeout = get_settings().default_run_timeout_s
@@ -904,10 +904,6 @@ def run_project_summary(project_name: str) -> dict:
             metadata.get("external_links") or None,
         )
         cmd_base = _docker_exec_base_cmd(metadata)
-        # Copy summary.pl after resolving the final container command, and copy
-        # it into that exact container. Dynamic management can recreate stale
-        # containers while building cmd_base.
-        ensure_patched_summary(metadata, container_name=cmd_base[-1])
     except Exception as e:
         import logging
         import traceback
@@ -922,7 +918,7 @@ def run_project_summary(project_name: str) -> dict:
     cmd = cmd_base + [
         "sh", "-lc",
         (
-            f"perl /tmp/bati-summary.pl {quoted_gt} && "
+            f"perl {BATI_SUMMARY_SCRIPT} {quoted_gt} && "
             f"mkdir -p {quoted_results} && "
             f"mv -f summary.txt {quoted_summary_path} && "
             f"chmod 666 {quoted_summary_path}"

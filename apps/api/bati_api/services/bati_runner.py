@@ -140,10 +140,6 @@ def _copy_patched_genetuner(container_name: str) -> None:
     _copy_executable_to_container(_patched_genetuner_path(), container_name, "/usr/local/bin/genetuner")
 
 
-def _copy_patched_bsniffer(container_name: str) -> None:
-    _copy_executable_to_container(_patched_bsniffer_path(), container_name, "/usr/local/bin/bsniffer")
-
-
 def ensure_patched_genetuner(project_metadata: Optional[dict] = None) -> None:
     """Copy the locally patched genetuner script into the running BATI container."""
     workspace_root, external_mounts = _extract_container_info(project_metadata)
@@ -154,57 +150,8 @@ def ensure_patched_genetuner(project_metadata: Optional[dict] = None) -> None:
     _copy_patched_genetuner(container_name)
 
 
-def _patched_bsniffer_path() -> Path:
-    return BASE_DIR / "apps" / "api" / "bati_api" / "bati_refactors" / "bsniffer"
-
-
-def ensure_patched_bsniffer(project_metadata: Optional[dict] = None) -> None:
-    """Copy the locally patched bsniffer script into the running BATI container."""
-    workspace_root, external_mounts = _extract_container_info(project_metadata)
-    container_name = ensure_bati_container(
-        workspace_root=workspace_root,
-        external_mounts=external_mounts,
-    )
-    _copy_patched_bsniffer(container_name)
-
-
-def _patched_summary_path() -> Path:
-    return BASE_DIR / "apps" / "api" / "bati_api" / "bati_refactors" / "summary.pl"
-
-
-def ensure_patched_summary(
-    project_metadata: Optional[dict] = None,
-    *,
-    container_name: str | None = None,
-) -> None:
-    """Copy the locally patched summary.pl script into the running BATI container."""
-    if container_name is None:
-        workspace_root, external_mounts = _extract_container_info(project_metadata)
-        container_name = ensure_bati_container(
-            workspace_root=workspace_root,
-            external_mounts=external_mounts,
-        )
-    local_path = _patched_summary_path()
-
-    if not local_path.exists():
-        raise FileNotFoundError(f"Local summary.pl patch not found: {local_path}")
-
-    if not shutil.which("docker"):
-        raise RuntimeError("Docker CLI is not available in PATH")
-
-    destination = "/tmp/bati-summary.pl"
-    subprocess.run(
-        ["docker", "cp", str(local_path), f"{container_name}:{destination}"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    subprocess.run(
-        ["docker", "exec", container_name, "test", "-s", destination],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+# summary.pl ships unmodified inside the BATI image; run it from there.
+BATI_SUMMARY_SCRIPT = "/home/blib/lib/vBIO/summary.pl"
 
 
 def _docker_exec_base_cmd(project_metadata: Optional[dict] = None) -> list[str]:
@@ -422,7 +369,6 @@ def start_bsniffer_session(
     if gene_name:
         project_ref = gt_filename if gt_filename.endswith(".gt") else f"{gt_filename}.gt"
         cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bsniffer", project_ref, gene_name]
-        _copy_patched_bsniffer(cmd[5])
         process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout)
 
         session_id = str(uuid.uuid4())[:8]
@@ -465,7 +411,6 @@ def start_bsniffer_session(
     # Default path: launch bsniffer interactively and select the existing project
     # before returning the session.
     cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bsniffer"]
-    _copy_patched_bsniffer(cmd[5])
     process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout)
 
     session_id = str(uuid.uuid4())[:8]
@@ -525,7 +470,6 @@ def run_mark_used_hits_standalone(project_name: str, gt_filename: str, gene_name
 
     project_ref = gt_filename if gt_filename.endswith(".gt") else f"{gt_filename}.gt"
     cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bsniffer", project_ref, gene_name]
-    _copy_patched_bsniffer(cmd[5])
     
     try:
         process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout_s)
