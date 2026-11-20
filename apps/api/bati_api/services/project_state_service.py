@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import ntpath
 import os
 import re
 import time
@@ -8,7 +9,7 @@ from typing import Any
 
 from .gt_service import read_gt
 from .project_service import get_project_metadata, get_project_state_file_path, validate_project_name
-from .workspace_service import resolve_path
+from .workspace_service import resolve_path, to_container_accessible_path
 
 
 # -----------------------------
@@ -59,6 +60,84 @@ def _ensure_project_state(project_name: str) -> dict[str, Any]:
     return _read_project_state(project_name)
 
 
+# State files store paths the way the .gt file does (relative to the
+# workspace root, e.g. ``results/geneA/geneA.xml``) so they keep working in
+# local mode, in Docker and on another machine. Gene file paths are always
+# derived from the .gt ``basepath``; only ``bgmix_summary_path`` is free-form.
+_GENE_PATH_FIELDS = ("gene_dir", "info_path", "xml_path", "seq_path")
+
+
+def _gene_relative_paths(basepath: str, gene_name: str) -> dict[str, str]:
+    gene_dir = f"{basepath.replace(chr(92), '/').rstrip('/')}/{gene_name}"
+    return {
+        "gene_dir": gene_dir,
+        "info_path": f"{gene_dir}/info.txt",
+        "xml_path": f"{gene_dir}/{gene_name}.xml",
+        "seq_path": f"{gene_dir}/{gene_name}.seq",
+    }
+
+
+def _basepath(project_name: str) -> str | None:
+    try:
+        return read_gt(project_name).get("basepath") or None
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def _results_dir(project_name: str) -> str | None:
+    basepath = _basepath(project_name)
+    if not basepath:
+        return None
+    return resolve_path(basepath, workspace_root=_get_workspace_root(project_name))
+
+
+def _state_from_disk(project_name: str, data: dict[str, Any]) -> dict[str, Any]:
+    """Turn stored (portable or legacy absolute) paths into usable ones."""
+    workspace_root = _get_workspace_root(project_name)
+    basepath = _basepath(project_name)
+
+    genes = data.get("genes")
+    if basepath and isinstance(genes, dict):
+        for gene_name, gene in genes.items():
+            if isinstance(gene, dict) and any(field in gene for field in _GENE_PATH_FIELDS):
+                for field, rel in _gene_relative_paths(basepath, gene_name).items():
+                    gene[field] = resolve_path(rel, workspace_root=workspace_root)
+
+    summary = data.get("bgmix_summary_path")
+    if isinstance(summary, str) and summary:
+        if os.path.isabs(summary) or re.match(r"^[A-Za-z]:[\\/]", summary):
+            # Legacy absolute path written by another setup: BGmix copies the
+            # summary into the results folder, so a file there wins.
+            results_dir = _results_dir(project_name)
+            candidate = os.path.join(results_dir, ntpath.basename(summary)) if results_dir else ""
+            resolved = candidate if candidate and os.path.exists(candidate) else to_container_accessible_path(summary)
+        else:
+            resolved = resolve_path(summary, workspace_root=workspace_root)
+        data["bgmix_summary_path"] = resolved
+    return data
+
+
+def _state_to_disk(project_name: str, data: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of ``data`` with paths in portable form."""
+    data = json.loads(json.dumps(data))
+    basepath = _basepath(project_name)
+
+    genes = data.get("genes")
+    if basepath and isinstance(genes, dict):
+        for gene_name, gene in genes.items():
+            if isinstance(gene, dict) and any(field in gene for field in _GENE_PATH_FIELDS):
+                gene.update(_gene_relative_paths(basepath, gene_name))
+
+    summary = data.get("bgmix_summary_path")
+    if isinstance(summary, str) and os.path.isabs(summary):
+        results_dir = _results_dir(project_name)
+        if basepath and results_dir:
+            rel = os.path.relpath(summary, results_dir)
+            if rel != ".." and not rel.startswith(".." + os.sep):
+                data["bgmix_summary_path"] = f"{basepath.replace(chr(92), '/').rstrip('/')}/{rel.replace(os.sep, '/')}"
+    return data
+
+
 def _read_project_state(project_name: str) -> dict[str, Any]:
     path = get_project_state_path(project_name)
 
@@ -66,7 +145,7 @@ def _read_project_state(project_name: str) -> dict[str, Any]:
         return _ensure_project_state(project_name)
 
     with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+        return _state_from_disk(project_name, json.load(f))
 
 
 def _write_project_state(project_name: str, data: dict[str, Any]) -> None:
@@ -74,7 +153,7 @@ def _write_project_state(project_name: str, data: dict[str, Any]) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
 
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
+        json.dump(_state_to_disk(project_name, data), f, indent=2)
 
 
 # -----------------------------
@@ -124,7 +203,11 @@ def record_bsniffer_acceptance(
     if not basepath:
         raise ValueError("Project .gt does not define 'basepath'")
 
-    gene_dir = resolve_path(os.path.join(basepath, gene_name), workspace_root=_get_workspace_root(project_name))
+    workspace_root = _get_workspace_root(project_name)
+    gene_paths = {
+        field: resolve_path(rel, workspace_root=workspace_root)
+        for field, rel in _gene_relative_paths(basepath, gene_name).items()
+    }
 
     gene_entry = {
         "status": "accepted",
@@ -132,10 +215,7 @@ def record_bsniffer_acceptance(
         "combination_hits": combination_hits or [],
         "raw_score": raw_score,
         "contig_tbn": contig_tbn,
-        "gene_dir": gene_dir,
-        "info_path": os.path.join(gene_dir, "info.txt"),
-        "xml_path": os.path.join(gene_dir, f"{gene_name}.xml"),
-        "seq_path": os.path.join(gene_dir, f"{gene_name}.seq"),
+        **gene_paths,
         "ready_for_genetuner": True,
         "genetuner_started": False,
         "genetuner_completed": False,

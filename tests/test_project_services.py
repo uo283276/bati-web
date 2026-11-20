@@ -112,7 +112,9 @@ class ProjectServiceTests(unittest.TestCase):
         self.assertIn("demo.gt", list_gt_projects())
         self.assertEqual(os.path.realpath(get_project_gt_path("demo.gt")), os.path.realpath(actual_gt))
         registry = json.loads(Path(get_project_registry_path()).read_text(encoding="utf-8"))
-        self.assertEqual(os.path.realpath(registry["projects"]["demo"]["gt_path"]), os.path.realpath(actual_gt))
+        self.assertEqual(registry["version"], 2)
+        self.assertEqual(registry["projects"]["demo"]["gt_path"], "demo.gt")
+        self.assertEqual(registry["projects"]["demo"]["state_path"], "demo.state.json")
 
         gt = read_gt("demo")
         self.assertEqual(gt["tbnpath"], "tbn/")

@@ -116,6 +116,14 @@ For each project BATI Web stores, in `PROJECTS_DIR`:
 Each project's metadata stores its own `workspace_root`, so different projects
 can point at different folders.
 
+These files hold no paths that depend on how BATI Web is run: the registry
+stores names relative to `PROJECTS_DIR`, the workflow state stores paths like
+the `.gt` file does (`results/geneA/geneA.xml`), and the user's folders are
+kept as host paths. The same projects folder therefore works in local mode and
+in Docker; links in `{project}/` are re-pointed automatically when the mode
+changes. Files written by older versions (absolute paths) are migrated on
+first use.
+
 ## Backend Organization
 
 - `apps/api/bati_api/main.py`: FastAPI app and router registration.
