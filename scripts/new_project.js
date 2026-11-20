@@ -96,13 +96,14 @@
     });
     
     function goUp() {
-        if (parentPath) {
+        // "" is a valid parent: the list of folders shared with BATI Web.
+        if (parentPath !== null && parentPath !== undefined) {
             loadPath(parentPath);
         }
     }
     
     function confirmSelection() {
-        if (activeInputId && (currentPath !== undefined && currentPath !== null)) {
+        if (activeInputId && currentPath) {
             document.getElementById(activeInputId).value = currentPath;
             closeFileBrowser();
         }
@@ -124,8 +125,8 @@
             
             // Show the absolute path to the user
             const displayPath = data.current_path || data.current_rel_path || "";
-            document.getElementById('current-path-display').textContent = displayPath || (window.location.hostname === 'localhost' ? '(empty)' : '/');
-            document.getElementById('btn-up').disabled = !parentPath;
+            document.getElementById('current-path-display').textContent = displayPath || 'Shared folders';
+            document.getElementById('btn-up').disabled = parentPath === null || parentPath === undefined;
             
             listContainer.innerHTML = '';
             

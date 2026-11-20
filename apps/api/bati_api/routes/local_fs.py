@@ -3,6 +3,7 @@ import os
 from fastapi import APIRouter, HTTPException, Query
 
 from ..settings import get_settings
+from ..services.host_mounts import browse_roots
 from ..services.workspace_service import (
     normalize_path,
     to_container_accessible_path,
@@ -20,20 +21,48 @@ def _is_relative_to(path: str, root: str) -> bool:
     return common == os.path.abspath(root)
 
 
+def _browse_roots() -> list[str]:
+    """
+    Folders (as seen inside bati-web) that the file browser may show.
+
+    In Docker these are the host folders shared with BATI Web (DATA_1..DATA_5
+    or the legacy single HOST_WORKSPACE); when running locally it is
+    WORKSPACE_DIR.
+    """
+    roots = [os.path.abspath(m.container_path) for m in browse_roots()]
+    return roots or [os.path.abspath(to_container_accessible_path(get_settings().workspace_dir))]
+
+
+def _roots_listing(roots: list[str]) -> dict:
+    """Virtual top level shown when several host folders are shared."""
+    items = []
+    for root in roots:
+        visible = to_user_visible_path(root)
+        items.append({"name": visible, "path": visible, "rel_path": "", "is_dir": True})
+    return {
+        "current_path": "",
+        "current_rel_path": "",
+        "parent_path": None,
+        "items": items,
+        "is_in_workspace": False,
+    }
+
+
 @router.get("/list")
 def list_directory(path: str | None = Query(None, description="Path to browse")):
     """List a browsable host/container directory without mounting it into BATI."""
-    settings = get_settings()
+    roots = _browse_roots()
 
-    # Default to the configured browsable root.
     if not path:
-        path = settings.workspace_dir
+        if len(roots) > 1:
+            return _roots_listing(roots)
+        path = roots[0]
 
-    browse_root = os.path.abspath(to_container_accessible_path(settings.workspace_dir))
     path = os.path.abspath(to_container_accessible_path(path))
+    root = next((r for r in roots if _is_relative_to(path, r)), None)
 
-    if not _is_relative_to(path, browse_root):
-        raise HTTPException(status_code=403, detail="Cannot browse outside the configured workspace")
+    if root is None:
+        raise HTTPException(status_code=403, detail="Cannot browse outside the folders shared with BATI Web")
 
     if not os.path.exists(path):
         raise HTTPException(status_code=404, detail="Path does not exist")
@@ -68,19 +97,16 @@ def list_directory(path: str | None = Query(None, description="Path to browse"))
 
     visible_path = to_user_visible_path(path)
     parent_dir = os.path.dirname(path)
-    visible_parent = None
-    if parent_dir != path and _is_relative_to(parent_dir, browse_root):
+    if path == root:
+        # At a shared folder's top: go back to the list of shared folders, if any.
+        visible_parent = "" if len(roots) > 1 else None
+    else:
         visible_parent = to_user_visible_path(parent_dir)
-
-    # Calculate if the path is inside the workspace for relative determination (informational)
-    is_in_workspace = _is_relative_to(path, browse_root)
-
-    current_rel_path = normalize_path(path, is_dir=True)
 
     return {
         "current_path": visible_path,
-        "current_rel_path": current_rel_path,
+        "current_rel_path": normalize_path(path, is_dir=True),
         "parent_path": visible_parent,
         "items": items,
-        "is_in_workspace": is_in_workspace
+        "is_in_workspace": True,
     }

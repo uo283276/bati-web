@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import subprocess
 import hashlib
+import json
 import re
 from typing import Optional
 
@@ -24,7 +25,7 @@ from .workspace_service import (
     ensure_workspace_structure,
     get_workspace_paths,
     to_container_accessible_path,
-    to_docker_host_path,
+    bind_mount_spec,
 )
 
 
@@ -36,6 +37,7 @@ BATI_WORKDIR = "/home/test/workspace"
 #   2: stop overriding the image's bsniffer and summary.pl
 BATI_CONTAINER_REVISION = "2"
 REVISION_LABEL = "bati-web.revision"
+MOUNTS_LABEL = "bati-web.mounts"
 
 
 def get_bati_container_name(
@@ -112,7 +114,6 @@ def _inspect_container(name: str) -> Optional[dict[str, object]]:
         return None
 
     try:
-        import json
         data = json.loads(p.stdout)
     except json.JSONDecodeError:
         return None
@@ -132,41 +133,47 @@ def _container_matches_config(
     if not info:
         return False
 
-    expected_workspace = to_container_accessible_path(workspace_root)
-    expected_projects = os.path.abspath(get_workspace_paths().projects)
-    expected_workdir = BATI_WORKDIR
-    expected_project_workspace = "/home/test/project-workspace"
-    expected_projects_dir = "/home/test/bati-projects"
-
     config = info.get("Config") or {}
-    if config.get("WorkingDir") != expected_workdir:
+    if config.get("WorkingDir") != BATI_WORKDIR:
         return False
     if (config.get("Labels") or {}).get(REVISION_LABEL) != BATI_CONTAINER_REVISION:
         return False
     if config.get("Image") != get_settings().bati_image:
         return False
 
-    mounts = info.get("Mounts") or []
-    mount_map = {
-        mount.get("Destination"): mount.get("Source", "")
-        for mount in mounts
-        if mount.get("Destination") and mount.get("Source")
+    try:
+        expected = _expected_mounts(workspace_root, external_mounts)
+    except RuntimeError:
+        return False
+
+    # Compare a fingerprint of the mounts we asked for, not the sources Docker
+    # reports back: Docker Desktop rewrites them inconsistently (for example
+    # /host_mnt/... only for some mounts), which made every check fail and
+    # recreated the container, killing open sessions.
+    return (config.get("Labels") or {}).get(MOUNTS_LABEL) == _mounts_fingerprint(expected)
+
+
+def _mounts_fingerprint(expected: dict[str, tuple[str, str]]) -> str:
+    payload = json.dumps(sorted(expected.items()), separators=(",", ":"))
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
+
+
+def _expected_mounts(
+    workspace_root: str,
+    external_mounts: Optional[dict[str, str]] = None,
+) -> dict[str, tuple[str, str]]:
+    """Map each BATI container target path to its (mount type, source)."""
+    # Avoid nested mounts under /home/test/workspace. Docker Desktop can apply
+    # the parent workspace mount after child mounts, hiding projects/. Instead
+    # mount sources elsewhere and build /home/test/workspace from symlinks
+    # inside the container.
+    expected = {
+        "/home/test/project-workspace": bind_mount_spec(workspace_root),
+        "/home/test/bati-projects": bind_mount_spec(get_workspace_paths().projects),
     }
-
-    if mount_map.get(expected_project_workspace) != to_docker_host_path(expected_workspace):
-        return False
-
-    if mount_map.get(expected_projects_dir) != to_docker_host_path(expected_projects):
-        return False
-
     for mount_key, external_path in (external_mounts or {}).items():
-        expected_dest = _external_mount_destination(mount_key)
-        if not expected_dest:
-            expected_dest = to_docker_host_path(external_path)
-        if mount_map.get(expected_dest) != to_docker_host_path(external_path):
-            return False
-
-    return True
+        expected[_external_mount_destination(mount_key)] = bind_mount_spec(external_path)
+    return expected
 
 
 def _external_mount_destination(mount_key: str) -> str:
@@ -180,29 +187,9 @@ def _external_mount_destination(mount_key: str) -> str:
     return f"/home/test/external/{normalized}"
 
 
-def _bind_mount_args(source: str, target: str) -> list[str]:
-    return ["--mount", f"type=bind,source={source},target={target}"]
-
-
-def _validate_host_bind_mapping(source_path: str, *, label: str) -> None:
-    """
-    Guard Docker-socket deployments from binding container-only paths.
-
-    When BATI Web runs in Docker with /var/run/docker.sock mounted, child
-    containers are created by the host Docker daemon. Bind sources therefore
-    must be host paths, not paths that only exist inside the web container.
-    """
-    if not os.path.exists("/.dockerenv"):
-        return
-
-    source_abs = os.path.abspath(source_path)
-    if source_abs.startswith(("/host-workspace", "/bati-projects")):
-        raise RuntimeError(
-            f"{label} is configured as {source_abs}, which is only visible inside "
-            "the BATI Web container. Set HOST_ROOT_DIR/HOST_MOUNT_DIR and "
-            "PROJECTS_HOST_DIR so BATI tool containers can access the matching "
-            "folders on the Docker host."
-        )
+def _mount_args(spec: tuple[str, str], target: str) -> list[str]:
+    kind, source = spec
+    return ["--mount", f"type={kind},source={source},target={target}"]
 
 
 def ensure_bati_container(
@@ -276,27 +263,11 @@ def ensure_bati_container(
         "--log-opt", "max-file=3",
     ])
     
-    projects_dir = get_workspace_paths().projects
+    expected_mounts = _expected_mounts(ws_root, external_mounts)
+    cmd.extend(["--label", f"{MOUNTS_LABEL}={_mounts_fingerprint(expected_mounts)}"])
+    for target, spec in expected_mounts.items():
+        cmd.extend(_mount_args(spec, target))
 
-    # Avoid nested bind mounts under /home/test/workspace. Docker Desktop can
-    # apply the parent workspace mount after child mounts, hiding projects/.
-    # Instead mount sources elsewhere and build /home/test/workspace from
-    # symlinks inside the container.
-    workspace_bind_source = to_docker_host_path(ws_root)
-    projects_bind_source = to_docker_host_path(projects_dir)
-    _validate_host_bind_mapping(workspace_bind_source, label="Workspace bind source")
-    _validate_host_bind_mapping(projects_bind_source, label="Projects bind source")
-    cmd.extend(_bind_mount_args(workspace_bind_source, "/home/test/project-workspace"))
-    cmd.extend(_bind_mount_args(projects_bind_source, "/home/test/bati-projects"))
-    
-    # Mount external folders if provided
-    if external_mounts:
-        for mount_key, external_path in external_mounts.items():
-            external_abs = to_docker_host_path(external_path)
-            _validate_host_bind_mapping(external_abs, label=f"External bind source {mount_key}")
-            destination = _external_mount_destination(mount_key)
-            cmd.extend(_bind_mount_args(external_abs, destination))
-    
     # Set working directory and container image
     cmd.extend([
         settings.bati_image,

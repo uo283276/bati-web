@@ -420,6 +420,39 @@ class ProjectServiceTests(unittest.TestCase):
         self.assertEqual(result["external_links"], {"ref.fa": str(real_db)})
         self.assertEqual(_external_mount_destination("ref.fa"), "/home/test/project-workspace/ref.fa")
 
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlinks are not supported on this platform")
+    def test_genome_outside_workspace_links_its_whole_folder(self) -> None:
+        for dirname in ("results", "tbn", "prots"):
+            (self.project_workspace / dirname).mkdir()
+        genome_dir = self.root / "genomes"
+        genome_dir.mkdir()
+        genome = genome_dir / "huso.fna"
+        genome.write_text(">chr1\nACGT\n", encoding="utf-8")
+        (genome_dir / "huso.fna.nsq").write_text("index\n", encoding="utf-8")
+
+        result = create_gt_project(
+            ProjectCreateInput(
+                project_name="external_genome",
+                workspace_root=str(self.project_workspace),
+                results_path=str(self.project_workspace / "results"),
+                tbn_path=str(self.project_workspace / "tbn"),
+                prots_path=str(self.project_workspace / "prots"),
+                aa_ext="aa",
+                nucs_path="",
+                nt_ext="nt",
+                dbpath=str(genome),
+            )
+        )
+
+        gt = read_gt("external_genome")
+        link_key, link_target = next(iter(result["external_links"].items()))
+        self.assertEqual(os.path.realpath(link_target), os.path.realpath(genome_dir))
+        self.assertEqual(gt["dbpath"], f"{link_key}/huso.fna")
+        # Existing BLAST indexes next to the genome are visible through the link.
+        projects_dir = self.default_workspace / "projects"
+        linked = projects_dir / link_key.removeprefix("projects/")
+        self.assertTrue((linked / "huso.fna.nsq").exists())
+
     def test_legacy_global_gt_projects_still_work(self) -> None:
         projects_dir = self.default_workspace / "projects"
         projects_dir.mkdir()

@@ -11,3 +11,5 @@ workspace/
 
 # Logs
 *.log
+# Local Docker configuration
+.env

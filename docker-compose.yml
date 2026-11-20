@@ -1,42 +1,52 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# BATI Web — Docker Compose
+# BATI Web — Docker Compose launcher
 #
-# Usage:
-#   export BATI_PROJECTS_PATH=/absolute/path/to/bati-projects  # optional
-#   export HOST_WORKSPACE=/absolute/path/to/browse             # optional
-#   curl -O https://raw.githubusercontent.com/YOUR_ORG/YOUR_REPO/main/bati-web/docker-compose.yml
-#   docker compose up -d
-#   open http://localhost:8000
+# 1. Put this file and a `.env` file (copy `.env.example`) in one folder.
+# 2. In `.env`, set DATA_1 (and optionally DATA_2..DATA_5) to the host folders
+#    that hold your genomes, protein/nucleotide files and results.
+# 3. Run:  docker compose up -d     and open http://localhost:8000
 #
-# BATI_PROJECTS_PATH is the fixed app data folder. HOST_WORKSPACE is the host
-# folder exposed to Browse. On macOS, the defaults use ~/BATI/bati-projects for
-# app data and the user's home folder for Browse, which matches Docker Desktop's
-# default file-sharing setup.
+# BATI Web only sees the DATA_n folders. Genomes can stay where they are (e.g.
+# on an external disk): share their folder as another DATA_n instead of copying
+# them. The folders must be writable, because TBEX writes BLAST indexes next to
+# the genome.
 # ─────────────────────────────────────────────────────────────────────────────
 
 services:
-
-  # ── BATI Web — FastAPI application ──────────────────────────────────────────
   bati-web:
     image: mgpereira/bati-web:latest
+    container_name: bati-web
     ports:
       - "${PORT:-8000}:8000"
     volumes:
-      # Docker socket so bati-web can exec into the bati container
+      # Docker socket: BATI Web starts the BATI tool containers through it.
       - /var/run/docker.sock:/var/run/docker.sock
-      # Fixed BATI project registry and project sidecars.
-      - ${BATI_PROJECTS_PATH:-${HOME}/BATI/bati-projects}:/bati-projects
-      # Mount one browsable host folder at a stable Linux path. This works
-      # across Windows, macOS and Linux and avoids mounting the whole machine.
-      - ${HOST_WORKSPACE:-${HOME}}:/host-workspace
+      # BATI project files (registry, .gt, workflow state). A Docker volume by
+      # default; set BATI_PROJECTS in .env to keep them in a host folder.
+      - ${BATI_PROJECTS:-bati-projects}:/bati-projects
+      # Your data folders. Unused slots get an empty placeholder volume.
+      - ${DATA_1:?Set DATA_1 in .env to a folder with your BATI data}:/data/1
+      - ${DATA_2:-bati-unused-2}:/data/2
+      - ${DATA_3:-bati-unused-3}:/data/3
+      - ${DATA_4:-bati-unused-4}:/data/4
+      - ${DATA_5:-bati-unused-5}:/data/5
     environment:
-      WORKSPACE_DIR: ${BROWSE_ROOT:-/host-workspace}
+      BATI_SELF_CONTAINER: bati-web
       PROJECTS_DIR: /bati-projects
-      PROJECTS_HOST_DIR: ${BATI_PROJECTS_PATH:-${HOME}/BATI/bati-projects}
-      HOST_MOUNT_DIR: /host-workspace
-      HOST_ROOT_DIR: ${HOST_WORKSPACE:-${HOME}}
-      BATI_IMAGE: mohingudino/bati:multiv3
-      # Optional: set BATI_PLATFORM=linux/amd64 if the BATI tool image is not
-      # available for your native CPU architecture.
+      WORKSPACE_DIR: /data
+      DATA_1: ${DATA_1:-}
+      DATA_2: ${DATA_2:-}
+      DATA_3: ${DATA_3:-}
+      DATA_4: ${DATA_4:-}
+      DATA_5: ${DATA_5:-}
+      BATI_IMAGE: ${BATI_IMAGE:-mohingudino/bati:multiv3}
+      # Only if the BATI image has no build for your CPU: linux/amd64
       DOCKER_PLATFORM: ${BATI_PLATFORM:-}
     restart: unless-stopped
+
+volumes:
+  bati-projects:
+  bati-unused-2:
+  bati-unused-3:
+  bati-unused-4:
+  bati-unused-5:

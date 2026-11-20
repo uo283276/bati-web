@@ -31,6 +31,12 @@ from dataclasses import dataclass
 from typing import Optional
 
 from ..settings import get_settings
+from .host_mounts import (
+    find_by_container_path,
+    find_by_display_path,
+    join_path,
+    running_in_docker,
+)
 
 
 @dataclass(frozen=True)
@@ -162,79 +168,61 @@ def ensure_workspace_structure() -> WorkspacePaths:
 
 def to_docker_host_path(path: str) -> str:
     """
-    Translate a path visible inside bati-web to the matching Docker-host path.
+    Translate a path visible inside bati-web to the Docker daemon's bind source.
 
-    If deployments choose to expose host files through a prefix mount, this
-    maps container-visible paths back to Docker-host bind sources. The default
-    Compose file mounts host roots at their native paths, so this is usually a
-    no-op.
+    Outside Docker (no mount table) this is the identity.
     """
-    settings = get_settings()
-    path_abs = _norm_config_path(path)
-    if settings.projects_host_dir:
-        projects_abs = os.path.abspath(settings.projects_dir)
-        inside_projects, rel_to_projects = _is_relative_to(path_abs, projects_abs)
-        if rel_to_projects == ".":
-            return settings.projects_host_dir
-        if inside_projects:
-            return _join_path(settings.projects_host_dir, rel_to_projects)
+    mount, rel = find_by_container_path(path)
+    if mount is not None and not mount.is_volume:
+        return join_path(mount.bind_source, rel)
+    return _norm_config_path(path)
 
-    if not settings.host_mount_dir:
-        return path_abs
 
-    mount_abs = os.path.abspath(settings.host_mount_dir)
-    inside_mount, rel = _is_relative_to(path_abs, mount_abs)
-    if rel == ".":
-        return settings.host_root_dir
-    if not inside_mount:
-        return path_abs
+def bind_mount_spec(path: str) -> tuple[str, str]:
+    """
+    Return ``(mount_type, source)`` to mount ``path`` into a BATI container.
 
-    return _join_path(settings.host_root_dir, rel)
+    ``path`` may be a user-visible host path or a path inside bati-web.
+    """
+    container_path = to_container_accessible_path(path)
+    mount, rel = find_by_container_path(container_path)
+    if mount is None:
+        if running_in_docker():
+            raise RuntimeError(
+                f"{path} is not inside any folder shared with BATI Web. Add the "
+                "folder that contains it as DATA_1..DATA_5 in your .env file and "
+                "restart BATI Web (docker compose up -d)."
+            )
+        return "bind", _norm_config_path(path)
+    if mount.is_volume:
+        if rel != ".":
+            raise RuntimeError(
+                f"{path} is inside the Docker volume {mount.volume_name}; only the "
+                "whole volume can be shared with BATI tool containers."
+            )
+        return "volume", mount.volume_name or mount.bind_source
+    return "bind", join_path(mount.bind_source, rel)
 
 
 def to_container_accessible_path(path: str) -> str:
-    """
-    Translate a user-facing host path into the path visible to bati-web.
+    """Translate a user-facing host path into the path visible to bati-web."""
+    if path and not _is_windows_path(path):
+        mount, _ = find_by_container_path(path)
+        if mount is not None:
+            return os.path.normpath(os.path.abspath(path))
 
-    The default Compose file mounts host roots at native paths, so this is
-    usually a no-op. It remains for deployments that intentionally use a prefix
-    mount and set HOST_MOUNT_DIR/HOST_ROOT_DIR.
-    """
-    settings = get_settings()
-    path_abs = _norm_config_path(path)
-    if not settings.host_mount_dir:
-        return path_abs
-
-    mount_abs = os.path.abspath(settings.host_mount_dir)
-    inside_mount, path_abs_relative_to_mount = _is_relative_to(path_abs, mount_abs)
-    if inside_mount:
-        return path_abs
-
-    host_root = _norm_config_path(settings.host_root_dir)
-    inside_host_root, rel = _is_relative_to(path_abs, host_root)
-
-    if rel == ".":
-        return mount_abs
-    if not inside_host_root:
-        return path_abs
-    return os.path.abspath(os.path.join(mount_abs, rel.replace("\\", "/")))
+    mount, rel = find_by_display_path(path)
+    if mount is not None:
+        return join_path(mount.container_path, rel)
+    return _norm_config_path(path)
 
 
 def to_user_visible_path(path: str) -> str:
-    """Translate a mounted container path back to the host path shown in the UI."""
-    settings = get_settings()
-    path_abs = os.path.abspath(path)
-    if not settings.host_mount_dir:
-        return path_abs
-
-    mount_abs = os.path.abspath(settings.host_mount_dir)
-    inside_mount, rel = _is_relative_to(path_abs, mount_abs)
-
-    if rel == ".":
-        return _norm_config_path(settings.host_root_dir)
-    if not inside_mount:
-        return path_abs
-    return _join_path(settings.host_root_dir, rel)
+    """Translate a path inside bati-web back to the host path shown in the UI."""
+    mount, rel = find_by_container_path(path)
+    if mount is not None and not mount.is_volume:
+        return join_path(mount.display_path, rel)
+    return os.path.abspath(path)
 
 
 def _resolve_user_visible_symlink_target(accessible_path: str) -> str | None:
@@ -363,17 +351,31 @@ def normalize_path_for_project(
     # Path is OUTSIDE workspace_root - create symlink
     os.makedirs(project_folder_abs, exist_ok=True)
     
+    # For a file (typically the genome), link and mount its whole folder rather
+    # than the file alone: BLAST indexes (.nin, .nsq, ...) live next to the
+    # genome, and TBEX must reuse/write them there instead of rebuilding them
+    # inside the projects folder.
+    file_name = ""
+    if not is_dir and os.path.isfile(real_target_accessible):
+        file_name = _basename(real_target_abs)
+        real_target_abs = _dirname(real_target_abs)
+        real_target_accessible = os.path.dirname(real_target_accessible)
+        target_abs = real_target_abs
+
     # Generate UUID and symlink name
     uuid = get_or_create_external_mount_uuid(workspace_root, real_target_abs)
     folder_name = _basename(target_abs.rstrip("/\\"))
     symlink_name = f"{folder_name}_{uuid}"
-    
+
     # Create symlink in project folder
     symlink_rel_path = create_symlink_in_project(project_folder_abs, symlink_name, real_target_accessible)
-    
-    normalized = symlink_rel_path if is_dir else symlink_rel_path.rstrip("/")
-    external_link_info = (normalized.rstrip("/"), real_target_abs)
-    
+
+    if file_name:
+        normalized = f"{symlink_rel_path.rstrip('/')}/{file_name}"
+    else:
+        normalized = symlink_rel_path if is_dir else symlink_rel_path.rstrip("/")
+    external_link_info = (symlink_rel_path.rstrip("/"), real_target_abs)
+
     return normalized, external_link_info
 
 

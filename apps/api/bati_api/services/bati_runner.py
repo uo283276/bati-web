@@ -295,15 +295,17 @@ def run_tbex_load(
     settings = get_settings()
     timeout = settings.tbex_timeout_s
 
-    # TBEX expects just the bare project name when asked "which project to load"
-    # (e.g. "test", not "projects/test.gt"). Wrong input causes it to spin
-    # in a tight error-loop consuming all remaining stdin until timeout.
+    # TBEX asks "which project to load" and looks the answer up in projects/
+    # (e.g. "test.gt" or "test", not "projects/test.gt"). Wrong input causes it
+    # to spin in a tight error-loop consuming all remaining stdin until timeout.
     base_name = project_name[:-3] if project_name.endswith(".gt") else project_name
     
     if stdin_attempts is None:
         stdin_attempts = (
-            f"2\n{base_name}\n3\n",       # bare name — what TBEX actually expects
-            f"2\n{base_name}.gt\n3\n",   # fallback with .gt extension
+            # .gt filename first: a bare name would open the projects/<name>/
+            # links folder of projects with external links.
+            f"2\n{base_name}.gt\n3\n",
+            f"2\n{base_name}\n3\n",      # fallback for older BATI images
         )
 
     run = create_run(
@@ -643,10 +645,12 @@ def start_genetuner_session(
 
     cleanup_stale_genetuner_sessions()
 
-    # GeneTuner CLI takes: genetuner [project_name] [gene] --webout
-    # It resolves the .gt file from the projects/ folder internally.
-    base_name = gt_filename[:-3] if gt_filename.endswith(".gt") else gt_filename
-    cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["genetuner", base_name, gene, "--webout"]
+    # GeneTuner CLI takes: genetuner [project] [gene] --webout and resolves the
+    # project inside projects/. Pass the .gt filename, not the bare name: a
+    # project with external links also has a projects/<name>/ folder, and
+    # BATI would pick that folder instead of projects/<name>.gt.
+    project_ref = gt_filename if gt_filename.endswith(".gt") else f"{gt_filename}.gt"
+    cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["genetuner", project_ref, gene, "--webout"]
     _copy_patched_genetuner(cmd[5])
     process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout)
 
@@ -786,9 +790,9 @@ def start_bgmix_session(
         process.expect(r"Which project do you want to open\?")
         _append_bgmix_output(session)
 
-        # Send project name (bare name, without .gt extension)
-        base_name = gt_filename[:-3] if gt_filename.endswith(".gt") else gt_filename
-        process.sendline(base_name)
+        # Send the .gt filename: with a bare name BATI's load_project() would
+        # open the projects/<name>/ links folder of projects with external links.
+        process.sendline(gt_filename)
         
         # Wait for BGmix to process or ask for continuation
         try:

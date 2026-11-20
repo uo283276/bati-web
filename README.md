@@ -2,117 +2,119 @@
 
 BATI Web is a FastAPI interface for BATI genome annotation workflows. It wraps
 project creation, TBEX, BSniffer, GeneTuner, BGmix, run logs, and local
-workspace browsing in a browser UI while keeping BATI execution inside Docker.
+workspace browsing in a browser UI while keeping BATI execution inside Docker
+(`mohingudino/bati:multiv3`).
 
-## Run Locally
+| Platform | Docker (recommended) | Local (`start.sh`) |
+|----------|----------------------|--------------------|
+| macOS    | yes                  | yes                |
+| Linux    | yes                  | yes                |
+| Windows  | yes (Docker Desktop) | no (pexpect needs a Unix pty) |
 
-Activate the conda environment first:
+## Run With Docker
+
+Users only need Docker Desktop (or Docker Engine on Linux) and two small files
+in one folder, for example `~/BATI`:
+
+- `docker-compose.yml` from this repository;
+- `.env`, copied from [`.env.example`](.env.example) and edited.
+
+In `.env`, list the host folders BATI Web may use as `DATA_1` … `DATA_5`:
+
+```dotenv
+DATA_1=/Users/ana/BATI-data
+DATA_2=/Volumes/Genomes        # e.g. genomes on an external disk
+```
+
+On Windows use Windows paths, such as `DATA_1=C:\Users\ana\BATI-data` or
+`DATA_2=D:\genomes`. Then start it:
+
+```bash
+docker compose up -d
+```
+
+and open <http://localhost:8000>. To update: `docker compose pull && docker compose up -d`.
+
+How the folders work:
+
+- Only the `DATA_n` folders are visible in the Browse dialog. When there are
+  several, Browse starts with the list of them.
+- A project can take its inputs, genome and results from different `DATA_n`
+  folders, so large genomes never need to be copied. Paths are always shown
+  and stored as host paths.
+- The folders must be writable: TBEX writes BLAST indexes next to the genome.
+- BATI project files (registry, `.gt`, workflow state) live in the Docker
+  volume `bati-projects`. Set `BATI_PROJECTS=/some/host/folder` in `.env` to
+  keep them in a host folder instead.
+- On macOS, Docker Desktop must be allowed to share the folders (Settings →
+  Resources → File sharing; `/Users` and `/Volumes` are shared by default).
+
+## Run Locally (macOS / Linux, for development)
 
 ```bash
 conda activate bati-web
 ./start.sh
 ```
 
-By default the app starts at <http://127.0.0.1:8000>. You can override the host
-or port:
+By default the app starts at <http://127.0.0.1:8000> with auto-reload. You can
+override the host or port with `HOST=0.0.0.0 PORT=8010 ./start.sh`. `start.sh`
+stops any process currently listening on the selected port first.
 
-```bash
-HOST=0.0.0.0 PORT=8010 ./start.sh
-```
-
-`start.sh` stops any process currently listening on the selected port before it
-starts uvicorn with reload enabled.
+Locally BATI Web sees the whole filesystem and starts BATI tool containers with
+host paths directly, so `DATA_n` is not needed; Browse is limited to
+`WORKSPACE_DIR` (default `./workspace`).
 
 ## Configuration
 
-## Run From Docker Hub
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `DATA_1` … `DATA_5` | — | Host folders shared with BATI Web (Docker). Compose mounts them at `/data/1` … `/data/5`. |
+| `BATI_PROJECTS` | `bati-projects` volume | Compose only: where project files are stored. |
+| `PROJECTS_DIR` | `./workspace/projects` (`/bati-projects` in Docker) | Project registry, `.gt` files, metadata, workflow state and project-owned links. |
+| `WORKSPACE_DIR` | `./workspace` (`/data` in Docker) | Browse root when running locally. |
+| `BATI_IMAGE` | `mohingudino/bati:multiv3` | Image used for the BATI tools. |
+| `DOCKER_PLATFORM` / `BATI_PLATFORM` | — | Set to `linux/amd64` only if the BATI image has no build for your CPU. |
+| `DEFAULT_RUN_TIMEOUT_S` | `300` | Default timeout for BATI commands (seconds). |
+| `TBEX_TIMEOUT_S` | `120` | TBEX timeout (seconds). |
+| `BATI_SELF_CONTAINER` | container hostname | Name of the bati-web container, used to inspect its own mounts. |
 
-Users do not need the source repository. They only need Docker Desktop and a
-small `docker-compose.yml` launcher file that defines the host folder mounts.
-They can save this file anywhere, for example in `~/BATI`, then run:
+Older launchers used a single `HOST_WORKSPACE` folder (`HOST_MOUNT_DIR`,
+`HOST_ROOT_DIR`, `PROJECTS_HOST_DIR`). Those variables are still understood,
+so existing projects keep working; new setups should use `DATA_n`.
 
-```bash
-mkdir -p ~/BATI/bati-projects
-cd ~/BATI
-docker compose up -d
-```
+## How Paths Reach The BATI Tools
 
-The launcher uses the published image `mgpereira/bati-web:latest`. The
-`~/BATI/bati-projects` folder stores only BATI project info. Input files and
-results can be selected from the user's home folder in the Browse dialog.
+When BATI Web runs in Docker it creates the BATI tool containers through the
+host's Docker socket, so their bind mounts must use paths the Docker daemon
+understands. BATI Web keeps a table of its own mounts
+(`services/host_mounts.py`), built from `DATA_n` and from `docker inspect` of
+its own container, and translates between three spellings of each path:
 
-By default on macOS and Linux, the launcher opens Browse at the user's home
-folder. To expose a narrower or different host folder, set `HOST_WORKSPACE`
-before starting:
+- the host path shown to and typed by the user (`C:\Users\ana\BATI-data\x`);
+- the path inside bati-web (`/data/1/x`);
+- the bind source the Docker daemon needs (taken from `docker inspect`, which
+  is what makes Windows drives work).
 
-```bash
-export HOST_WORKSPACE=/Users/name/Documents
-docker compose up -d
-```
-
-On Windows, set `HOST_WORKSPACE` to a Windows absolute path such as
-`C:\Users\name\Documents\BATI-data`. BATI Web exposes that folder at
-`/host-workspace` internally and translates paths back when launching BATI tool
-containers.
-
-For a one-command test without compose:
-
-```bash
-docker run -d --name bati-web \
-  -p 8000:8000 \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  -v "$HOME/BATI/bati-projects:/bati-projects" \
-  -v "$HOME:/host-workspace" \
-  -e WORKSPACE_DIR=/host-workspace \
-  -e PROJECTS_DIR=/bati-projects \
-  -e PROJECTS_HOST_DIR="$HOME/BATI/bati-projects" \
-  -e HOST_MOUNT_DIR=/host-workspace \
-  -e HOST_ROOT_DIR="$HOME" \
-  -e BATI_IMAGE=mohingudino/bati:multiv3 \
-  mgpereira/bati-web:latest
-```
-
-Then open <http://localhost:8000>.
-
-The backend reads configuration from environment variables:
-
-- `WORKSPACE_DIR`: default folder shown by the file browser. Defaults to
-  `./workspace` locally and `/host-workspace` in Docker Compose.
-- `PROJECTS_DIR`: fixed BATI projects-info folder containing the registry,
-  `.gt` files, metadata, workflow state, and project-owned symlinks.
-- `PROJECTS_HOST_DIR`: host path for `PROJECTS_DIR` when BATI Web runs inside
-  Docker and talks to the host Docker socket. Required for direct `docker run`.
-- `BATI_IMAGE`: Docker image used for BATI tools. Defaults to
-  `mohingudino/bati:multiv3`.
-- `BATI_PLATFORM`: optional platform override for BATI tool containers. Set it
-  to `linux/amd64` only if the BATI tool image is not available for your native
-  CPU architecture.
-- `DOCKER_PLATFORM`: optional Docker platform override.
-- `DEFAULT_RUN_TIMEOUT_S`: default command timeout in seconds.
-- `TBEX_TIMEOUT_S`: TBEX timeout in seconds.
+Each BATI tool container mounts the project's workspace root at
+`/home/test/project-workspace` and `PROJECTS_DIR` at `/home/test/bati-projects`,
+links both into `/home/test/workspace`, and mounts any folder outside the
+workspace root (for example a genome in another `DATA_n`) at the path recorded
+in the project's `.gt` file. One container is kept per workspace root and set
+of external folders, and reused between calls.
 
 ## Project And Workspace Model
 
-Project discovery and project sidecars are stored in the fixed
-`${PROJECTS_DIR}` folder. Each project metadata JSON stores its own
-`workspace_root`, so different BATI projects can point at different user
-document folders.
+For each project BATI Web stores, in `PROJECTS_DIR`:
 
-For each new project BATI Web stores:
+- `index.json`: the app registry
+- `{project}.gt`: the BATI project file
+- `{project}.json`: metadata including `workspace_root`
+- `{project}.state.json`: workflow state
+- `{project}/...`: project-owned links to folders outside the workspace root
+- `useful_links.json`: links shown on the home page
 
-- `${PROJECTS_DIR}/index.json`: the app registry
-- `${PROJECTS_DIR}/{project}.gt`: the BATI project file
-- `${PROJECTS_DIR}/{project}.json`: metadata including `workspace_root`
-- `${PROJECTS_DIR}/{project}.state.json`: workflow state
-- `${PROJECTS_DIR}/{project}/...`: project-owned links for folders outside the
-  selected workspace root
-
-In Docker Compose, the configured host workspace folder is mounted inside
-`bati-web` at `/host-workspace`, and Browse translates that back to the host
-path shown to the user. At runtime the BATI tools container mounts the selected
-workspace at `/home/test/workspace`, mounts `${PROJECTS_DIR}` at
-`/home/test/workspace/projects`, and mounts any out-of-workspace folders at
-the project paths recorded in the `.gt` file.
+Each project's metadata stores its own `workspace_root`, so different projects
+can point at different folders.
 
 ## Backend Organization
 
@@ -121,24 +123,32 @@ the project paths recorded in the `.gt` file.
 - `apps/api/bati_api/services/project_service.py`: project metadata, `.gt`
   creation, project discovery, and gene-copy helpers.
 - `apps/api/bati_api/services/gt_service.py`: `.gt` parsing and path resolution.
+- `apps/api/bati_api/services/workspace_service.py`: path normalisation and
+  translation.
+- `apps/api/bati_api/services/host_mounts.py`: mount table used for path
+  translation in Docker.
 - `apps/api/bati_api/services/project_state_service.py`: BSniffer, GeneTuner,
   and BGmix workflow state.
 - `apps/api/bati_api/services/bati_runner.py`: Docker/pexpect orchestration for
   BATI commands.
 - `apps/api/bati_api/services/container_service.py`: long-lived BATI Docker
   container lifecycle.
+- `apps/api/bati_api/bati_refactors/`: the patched `genetuner` (see its README).
 - `templates/`: Jinja templates for the browser UI.
 - `scripts/`: static JavaScript loaded by templates through `/scripts/...`.
 
+## Build And Publish The Image
+
+```bash
+docker login
+./build.sh 1.0.0      # builds linux/amd64 + linux/arm64, pushes :1.0.0 and :latest
+```
+
 ## Tests
 
-The project currently uses standard-library `unittest` so the `bati-web` conda
-environment does not need extra test dependencies:
+The tests use the standard-library `unittest`:
 
 ```bash
 conda run -n bati-web python -m unittest discover -s tests -v
 conda run -n bati-web python -m compileall -q apps tests
 ```
-
-The regression tests cover custom workspace project discovery, `.gt` lookup,
-legacy project compatibility, GeneTuner state updates, and BGmix result lookup.

@@ -40,7 +40,7 @@ COPY . .
 # WORKSPACE_DIR      — default browsable root inside this container
 # PROJECTS_DIR       — fixed BATI project registry and sidecar folder
 # HOST / PORT        — uvicorn bind address
-ENV WORKSPACE_DIR=/Users \
+ENV WORKSPACE_DIR=/data \
     PROJECTS_DIR=/bati-projects \
     BATI_IMAGE=mohingudino/bati:multiv3 \
     HOST=0.0.0.0 \
