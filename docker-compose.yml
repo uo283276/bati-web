@@ -40,6 +40,7 @@ services:
       DATA_4: ${DATA_4:-}
       DATA_5: ${DATA_5:-}
       BATI_IMAGE: ${BATI_IMAGE:-mohingudino/bati:multiv3}
+      BATI_USER: ${BATI_USER:-auto}
       # Only if the BATI image has no build for your CPU: linux/amd64
       DOCKER_PLATFORM: ${BATI_PLATFORM:-}
     restart: unless-stopped

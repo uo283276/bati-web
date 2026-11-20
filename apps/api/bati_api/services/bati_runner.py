@@ -39,7 +39,7 @@ from typing import Optional, Sequence
 import pexpect
 
 from ..settings import BASE_DIR, get_settings
-from .container_service import ensure_bati_container
+from .container_service import bati_exec_user_args, ensure_bati_container
 from .run_service import RunInfo, create_run, finish_run, write_text
 from .workspace_service import (
     get_workspace_paths,
@@ -160,7 +160,7 @@ def _docker_exec_base_cmd(project_metadata: Optional[dict] = None) -> list[str]:
         workspace_root=workspace_root,
         external_mounts=external_mounts,
     )
-    return ["docker", "exec", "-i", "-w", "/home/test/workspace", container_name]
+    return ["docker", "exec", "-i", *bati_exec_user_args(workspace_root), "-w", "/home/test/workspace", container_name]
 
  
 
@@ -187,7 +187,7 @@ def _docker_exec_interactive_cmd(project_metadata: Optional[dict] = None) -> lis
     # Always request a TTY: pexpect gives the docker CLI a pseudo-terminal, and
     # BSniffer's Term::Screen UI prints nothing without one (also when BATI Web
     # itself runs inside Docker).
-    return ["docker", "exec", "-it", "-w", "/home/test/workspace", container_name]
+    return ["docker", "exec", "-it", *bati_exec_user_args(workspace_root), "-w", "/home/test/workspace", container_name]
 
 
 def _append_pexpect_output(session: BSnifferSession) -> None:
@@ -650,8 +650,9 @@ def start_genetuner_session(
     # project with external links also has a projects/<name>/ folder, and
     # BATI would pick that folder instead of projects/<name>.gt.
     project_ref = gt_filename if gt_filename.endswith(".gt") else f"{gt_filename}.gt"
-    cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["genetuner", project_ref, gene, "--webout"]
-    _copy_patched_genetuner(cmd[5])
+    exec_prefix = _docker_exec_interactive_cmd(project_metadata=project_metadata)
+    _copy_patched_genetuner(exec_prefix[-1])  # the prefix ends with the container name
+    cmd = exec_prefix + ["genetuner", project_ref, gene, "--webout"]
     process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout)
 
     session_id = str(uuid.uuid4())[:8]
@@ -766,7 +767,8 @@ def start_bgmix_session(
     timeout = timeout_s or settings.default_run_timeout_s
 
     # BGmix is launched interactively and prompts for menu selection
-    cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bgmix"]
+    exec_prefix = _docker_exec_interactive_cmd(project_metadata=project_metadata)
+    cmd = exec_prefix + ["bgmix"]
     process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout)
 
     session_id = str(uuid.uuid4())[:8]
@@ -775,7 +777,7 @@ def start_bgmix_session(
         project_name=project_name,
         gt_filename=gt_filename,
         process=process,
-        container_name=cmd[5],
+        container_name=exec_prefix[-1],
     )
     _BGMIX_SESSIONS[session_id] = session
     session.last_activity_at = time.time()

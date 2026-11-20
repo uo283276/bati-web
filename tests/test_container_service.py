@@ -79,6 +79,51 @@ class ContainerServiceTests(unittest.TestCase):
             ["--mount", "type=volume,source=bati_bati-projects,target=/home/test/bati-projects"],
         )
 
+    def test_bati_user_setting(self) -> None:
+        from apps.api.bati_api.services import container_service as cs
+        import tempfile, os
+
+        cs._daemon_maps_file_ownership.cache_clear()
+        with tempfile.TemporaryDirectory() as folder:
+            st = os.stat(folder)
+            owner = f"{st.st_uid}:{st.st_gid}"
+            cases = [
+                ("1000:1000", False, "1000:1000"),
+                ("root", False, None),
+                ("auto", True, None),  # Docker Desktop maps ownership itself
+                ("auto", False, owner if st.st_uid else None),
+            ]
+            for value, desktop, expected in cases:
+                with self.subTest(value=value, desktop=desktop), \
+                     patch.dict(os.environ, {"BATI_USER": value}), \
+                     patch.object(cs, "_daemon_maps_file_ownership", return_value=desktop):
+                    self.assertEqual(cs.get_bati_user(folder), expected)
+                    self.assertEqual(cs.bati_exec_user_args(folder), ["--user", expected] if expected else [])
+
+            with patch.dict(os.environ, {"BATI_USER": "maria"}), self.assertRaises(RuntimeError):
+                cs.get_bati_user(folder)
+
+    def test_new_container_hands_workdir_to_bati_user(self) -> None:
+        from apps.api.bati_api.services import container_service as cs
+
+        calls: list[list[str]] = []
+
+        def fake_docker(args, **_kwargs):
+            calls.append(args)
+            return unittest.mock.Mock(returncode=0, stdout="", stderr="")
+
+        with patch.object(cs, "_container_exists", return_value=False), \
+             patch.object(cs, "_container_running", return_value=False), \
+             patch.object(cs, "ensure_docker_available"), \
+             patch.object(cs, "get_bati_user", return_value="1000:1001"), \
+             patch.object(cs, "_run_docker_cmd", side_effect=fake_docker), \
+             patch("os.makedirs"):
+            cs.ensure_bati_container("/tmp/bati-ws")
+
+        run_cmd = next(c for c in calls if c and c[0] == "run")
+        self.assertIn(f"{cs.USER_LABEL}=1000:1001", run_cmd)
+        self.assertIn("chown 1000:1001 /home/test/workspace", run_cmd[-1])
+
     def test_docker_test_route_reports_available_docker(self) -> None:
         with patch("apps.api.bati_api.routes.tbex.ensure_docker_available") as ensure_docker:
             response = docker_test()

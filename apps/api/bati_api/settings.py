@@ -57,6 +57,9 @@ class Settings:
     # Host folders shared with BATI Web as DATA_1..DATA_n (Docker mode):
     # (path inside the bati-web container, host path as the user wrote it).
     data_roots: tuple[tuple[str, str], ...] = ()
+    # User BATI tools run as: "auto" (owner of the workspace folder on a plain
+    # Linux Docker daemon), "root", or an explicit "uid:gid".
+    bati_user: str = "auto"
 
 
 def get_settings() -> Settings:
@@ -86,6 +89,7 @@ def get_settings() -> Settings:
         tbex_timeout_s=tbex_timeout_s,
         bati_container_name=os.getenv("BATI_CONTAINER_NAME") or None,
         data_roots=_data_roots(),
+        bati_user=(os.getenv("BATI_USER") or "auto").strip(),
     )
 
 

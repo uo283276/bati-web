@@ -18,6 +18,7 @@ import subprocess
 import hashlib
 import json
 import re
+from functools import lru_cache
 from typing import Optional
 
 from ..settings import get_settings
@@ -38,6 +39,8 @@ BATI_WORKDIR = "/home/test/workspace"
 BATI_CONTAINER_REVISION = "2"
 REVISION_LABEL = "bati-web.revision"
 MOUNTS_LABEL = "bati-web.mounts"
+USER_LABEL = "bati-web.user"
+_USER_RE = re.compile(r"^\d+(:\d+)?$")
 
 
 def get_bati_container_name(
@@ -124,6 +127,53 @@ def _inspect_container(name: str) -> Optional[dict[str, object]]:
     return data[0]
 
 
+# ── user the BATI tools run as ───────────────────────────────────────────────
+# The BATI image runs as root. On a plain Linux Docker daemon that makes every
+# file the tools write (results, BLAST indexes, summaries) root-owned on the
+# host. Docker Desktop (macOS, Windows, Linux) maps ownership to the host user
+# by itself, so nothing is changed there.
+
+@lru_cache(maxsize=1)
+def _daemon_maps_file_ownership() -> bool:
+    p = _run_docker_cmd(["info", "--format", "{{.OperatingSystem}}"])
+    if p.returncode != 0:
+        return True  # unknown daemon: keep the previous behaviour (root)
+    return "docker desktop" in p.stdout.lower()
+
+
+def get_bati_user(workspace_root: Optional[str] = None) -> Optional[str]:
+    """Return ``uid:gid`` for ``docker exec --user``, or None to run as root."""
+    value = get_settings().bati_user
+    lowered = value.lower()
+    if lowered in ("root", "0", "0:0", "off", "none"):
+        return None
+    if lowered != "auto":
+        if not _USER_RE.match(value):
+            raise RuntimeError(f"BATI_USER must be 'auto', 'root' or 'uid:gid', not {value!r}")
+        return value
+
+    if _daemon_maps_file_ownership():
+        return None
+    folder = (
+        to_container_accessible_path(workspace_root)
+        if workspace_root
+        else ensure_workspace_structure().root
+    )
+    try:
+        st = os.stat(folder)
+    except OSError:
+        return None
+    if st.st_uid == 0:
+        return None
+    return f"{st.st_uid}:{st.st_gid}"
+
+
+def bati_exec_user_args(workspace_root: Optional[str] = None) -> list[str]:
+    """``docker exec`` arguments that run a BATI tool as the data owner."""
+    user = get_bati_user(workspace_root)
+    return ["--user", user] if user else []
+
+
 def _container_matches_config(
     name: str,
     workspace_root: str,
@@ -143,7 +193,10 @@ def _container_matches_config(
 
     try:
         expected = _expected_mounts(workspace_root, external_mounts)
+        user = get_bati_user(workspace_root) or "root"
     except RuntimeError:
+        return False
+    if (config.get("Labels") or {}).get(USER_LABEL, "root") != user:
         return False
 
     # Compare a fingerprint of the mounts we asked for, not the sources Docker
@@ -263,6 +316,16 @@ def ensure_bati_container(
         "--log-opt", "max-file=3",
     ])
     
+    user = get_bati_user(ws_root)
+    cmd.extend(["--label", f"{USER_LABEL}={user or 'root'}"])
+    # The tools write into their working directory (summary.txt,
+    # blast_summary.html) and the projects folder; hand both to that user.
+    chown = (
+        f"chown {user} /home/test/workspace && chown -R {user} /home/test/bati-projects && "
+        if user
+        else ""
+    )
+
     expected_mounts = _expected_mounts(ws_root, external_mounts)
     cmd.extend(["--label", f"{MOUNTS_LABEL}={_mounts_fingerprint(expected_mounts)}"])
     for target, spec in expected_mounts.items():
@@ -280,6 +343,7 @@ def ensure_bati_container(
             "  ln -s \"$item\" \"/home/test/workspace/$(basename \"$item\")\"; "
             "done && "
             "ln -sfn /home/test/bati-projects /home/test/workspace/projects && "
+            f"{chown}"
             "cd /home/test/workspace && tail -f /dev/null"
         ),
     ])

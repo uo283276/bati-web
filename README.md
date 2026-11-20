@@ -74,6 +74,7 @@ host paths directly, so `DATA_n` is not needed; Browse is limited to
 | `WORKSPACE_DIR` | `./workspace` (`/data` in Docker) | Browse root when running locally. |
 | `BATI_IMAGE` | `mohingudino/bati:multiv3` | Image used for the BATI tools. |
 | `DOCKER_PLATFORM` / `BATI_PLATFORM` | — | Set to `linux/amd64` only if the BATI image has no build for your CPU. |
+| `BATI_USER` | `auto` | User the BATI tools run as. `auto`: on a plain Linux Docker daemon, the owner of the project's workspace folder, so results and BLAST indexes are not root-owned; nothing changes with Docker Desktop. Also `uid:gid` or `root`. |
 | `DEFAULT_RUN_TIMEOUT_S` | `300` | Default timeout for BATI commands (seconds). |
 | `TBEX_TIMEOUT_S` | `120` | TBEX timeout (seconds). |
 | `BATI_SELF_CONTAINER` | container hostname | Name of the bati-web container, used to inspect its own mounts. |
