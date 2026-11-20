@@ -40,6 +40,7 @@ from .workspace_service import (
     cleanup_external_mount_symlinks,
     resolve_path,
     to_container_accessible_path,
+    to_container_path,
     to_user_visible_path,
 )
 
@@ -972,7 +973,7 @@ def run_project_summary(project_name: str) -> dict:
     import shlex
     from ..settings import get_settings
     from .gt_service import read_gt
-    from .bati_runner import BATI_SUMMARY_SCRIPT, _docker_exec_base_cmd, to_container_path
+    from .bati_runner import BATI_SUMMARY_SCRIPT, _docker_exec_base_cmd
 
     name = validate_project_name(project_name)
     timeout = get_settings().default_run_timeout_s
@@ -1001,16 +1002,9 @@ def run_project_summary(project_name: str) -> dict:
     
     # Run the script inside the container
     # summary.pl expects the project file path. 
-    # to_container_path expects a path relative to workspace_root.
     try:
-        rel_gt = os.path.join("projects", os.path.basename(gt_path))
-        container_gt_path = to_container_path(rel_gt, workspace_root)
-        
-        container_results_dir = to_container_path(
-            basepath_rel,
-            workspace_root,
-            metadata.get("external_links") or None,
-        )
+        container_gt_path = to_container_path(f"projects/{os.path.basename(gt_path)}")
+        container_results_dir = to_container_path(basepath_rel)
         cmd_base = _docker_exec_base_cmd(metadata)
     except Exception as e:
         import logging

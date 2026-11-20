@@ -43,14 +43,3 @@ app.include_router(local_fs_router, prefix="/api/fs")
 @app.get("/health")
 def health():
     return {"status": "ok"}
-
-
-@app.on_event("startup")
-def startup_cleanup() -> None:
-    # Do NOT remove the BATI container here — it is a long-lived named container
-    # that persists across uvicorn reloads. Removing it causes unnecessary
-    # cold-start delays on every file change during development.
-    pass
-
-
-

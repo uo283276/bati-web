@@ -233,11 +233,8 @@ def _external_mount_destination(mount_key: str) -> str:
     normalized = str(mount_key).replace("\\", "/").strip("/")
     if normalized.startswith("projects/"):
         return f"/home/test/bati-projects/{normalized.removeprefix('projects/')}"
-    if "/" in normalized:
-        return f"/home/test/project-workspace/{normalized}"
-    if not re.fullmatch(r"[0-9a-f]{8}", normalized):
-        return f"/home/test/project-workspace/{normalized}"
-    return f"/home/test/external/{normalized}"
+    # A symlink inside the workspace root that points outside it.
+    return f"/home/test/project-workspace/{normalized}"
 
 
 def _mount_args(spec: tuple[str, str], target: str) -> list[str]:
@@ -254,26 +251,13 @@ def ensure_bati_container(
     
     Args:
         workspace_root: The workspace root to mount. If None, uses global WORKSPACE_DIR.
-        external_mounts: Optional dict mapping UUID → absolute path for external folder mounts.
+        external_mounts: Optional dict mapping link key (projects/<p>/<link>) → host folder.
     
     Returns:
         Container name
     """
     settings = get_settings()
 
-    # ── Docker Compose mode ───────────────────────────────────────────────────
-    # When BATI_CONTAINER_NAME is set, the container is pre-started by Compose.
-    # Skip all creation logic; just verify it is running and return the name.
-    if settings.bati_container_name:
-        name = settings.bati_container_name
-        if not _container_running(name):
-            raise RuntimeError(
-                f"BATI container '{name}' is not running. "
-                "Make sure the 'bati' service is up: docker compose up -d bati"
-            )
-        return name
-
-    # ── Dynamic container management (local development) ─────────────────────
     name = get_bati_container_name(workspace_root, external_mounts)
 
     # Use provided workspace_root or global

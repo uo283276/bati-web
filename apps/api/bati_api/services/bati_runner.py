@@ -27,9 +27,7 @@ Non-responsibilities
 
 from __future__ import annotations
 
-import os
 import shutil
-import select
 import subprocess
 import time
 import uuid
@@ -41,11 +39,6 @@ import pexpect
 from ..settings import BASE_DIR, get_settings
 from .container_service import bati_exec_user_args, ensure_bati_container
 from .run_service import RunInfo, create_run, finish_run, write_text
-from .workspace_service import (
-    get_workspace_paths,
-    to_container_path,
-    get_all_external_mounts,
-)
 
 
 @dataclass(frozen=True)

@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Request, Query
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 from fastapi.templating import Jinja2Templates
 
+from .common import project_name_from_gt_filename
 from ..services.bati_runner import (
     start_bgmix_session,
     refresh_bgmix_session_output,
@@ -27,12 +28,6 @@ router = APIRouter()
 
 # In-memory registry of running BGmix sessions: session_id -> {"status", "project_name", "gt_filename"}
 _bgmix_jobs: dict[str, dict] = {}
-
-
-def _project_name_from_gt_filename(gt_filename: str) -> str:
-    if not gt_filename.endswith(".gt") or "/" in gt_filename or "\\" in gt_filename:
-        raise HTTPException(status_code=400, detail="Invalid project filename")
-    return gt_filename[:-3]
 
 
 def _get_project_results_dir(project_name: str) -> str | None:
@@ -239,12 +234,6 @@ def _find_blast_summary_path(project_name: str, *, started_at: float | None = No
 def _run_bgmix_background(project_name: str, gt_filename: str, session_id: str) -> None:
     """Run BGmix in background and wait for completion."""
     try:
-        # Load project metadata to pass to runner
-        try:
-            project_metadata = get_project_metadata(project_name)
-        except (FileNotFoundError, Exception):
-            project_metadata = None
-        
         # Mark as started
         import time
 
@@ -318,7 +307,7 @@ def _run_bgmix_background(project_name: str, gt_filename: str, session_id: str) 
 @router.get("/projects/{gt_filename}/bgmix/start", response_class=HTMLResponse)
 def bgmix_start(request: Request, gt_filename: str):
     """Display the BGmix start page."""
-    project_name = _project_name_from_gt_filename(gt_filename)
+    project_name = project_name_from_gt_filename(gt_filename)
     
     # Get current BGmix state
     bgmix_state = get_bgmix_state(project_name)
@@ -337,7 +326,7 @@ def bgmix_start(request: Request, gt_filename: str):
 @router.post("/projects/{gt_filename}/bgmix/run")
 def bgmix_run(gt_filename: str) -> JSONResponse:
     """Start a BGmix execution in the background."""
-    project_name = _project_name_from_gt_filename(gt_filename)
+    project_name = project_name_from_gt_filename(gt_filename)
     
     try:
         # Load project metadata
@@ -389,7 +378,7 @@ def bgmix_run(gt_filename: str) -> JSONResponse:
 @router.get("/projects/{gt_filename}/bgmix/output/{session_id}")
 def bgmix_output(gt_filename: str, session_id: str, timeout_s: float = Query(0.5)) -> JSONResponse:
     """Poll for live output from a running BGmix session."""
-    project_name = _project_name_from_gt_filename(gt_filename)
+    project_name = project_name_from_gt_filename(gt_filename)
     
     try:
         # Get job status
@@ -430,7 +419,7 @@ def bgmix_output(gt_filename: str, session_id: str, timeout_s: float = Query(0.5
 @router.get("/projects/{gt_filename}/bgmix/result")
 def bgmix_result(gt_filename: str) -> JSONResponse:
     """Get the result of the last BGmix run (HTML file content or path)."""
-    project_name = _project_name_from_gt_filename(gt_filename)
+    project_name = project_name_from_gt_filename(gt_filename)
     
     try:
         # Find the blast_summary.html file
@@ -460,7 +449,7 @@ def bgmix_result(gt_filename: str) -> JSONResponse:
 @router.get("/projects/{gt_filename}/bgmix/download")
 def bgmix_download(gt_filename: str):
     """Download the blast_summary.html file."""
-    project_name = _project_name_from_gt_filename(gt_filename)
+    project_name = project_name_from_gt_filename(gt_filename)
     
     try:
         summary_path = _find_blast_summary_path(project_name)

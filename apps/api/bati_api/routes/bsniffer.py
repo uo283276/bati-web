@@ -8,6 +8,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from .common import project_name_from_gt_filename
 from ..services.bati_runner import (
     get_bsniffer_session,
     refresh_bsniffer_session_output,
@@ -26,16 +27,9 @@ from ..services.project_state_service import (
 )
 from ..services.run_service import log_project_error
 from ..services.workspace_service import resolve_path
-from ..settings import get_settings
 
 templates = Jinja2Templates(directory="templates")
 router = APIRouter()
-
-
-def _project_name_from_gt_filename(gt_filename: str) -> str:
-    if not gt_filename.endswith(".gt") or "/" in gt_filename or "\\" in gt_filename:
-        raise HTTPException(status_code=400, detail="Invalid project filename")
-    return gt_filename[:-3]
 
 
 def _read_text_file(path: str) -> str:
@@ -149,7 +143,7 @@ def _get_first_pending_gene(project_name: str) -> str | None:
 
 
 def _bsniffer_load_impl(gt_filename: str, msg: str | None = None):
-    project_name = _project_name_from_gt_filename(gt_filename)
+    project_name = project_name_from_gt_filename(gt_filename)
 
     # Find the first pending gene and load it directly
     first_pending = _get_first_pending_gene(project_name)
@@ -217,7 +211,7 @@ def bsniffer_load(gt_filename: str):
 @router.post("/projects/{gt_filename}/bsniffer-load-gene")
 def bsniffer_load_gene(gt_filename: str, gene_name: str = Form(...)):
     """Start a fresh BSniffer session targeting a specific gene directly."""
-    project_name = _project_name_from_gt_filename(gt_filename)
+    project_name = project_name_from_gt_filename(gt_filename)
 
     try:
         project_metadata = get_project_metadata(project_name)
@@ -323,7 +317,7 @@ def bsniffer_state(project_name: str, session_id: str):
 
 @router.post("/projects/{gt_filename}/bsniffer/action")
 def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str = Form(...), manual_combination: Optional[str] = Form(None)):
-    project_name = _project_name_from_gt_filename(gt_filename)
+    project_name = project_name_from_gt_filename(gt_filename)
 
     try:
         session = get_bsniffer_session(session_id)
@@ -416,6 +410,6 @@ def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str =
 
 @router.post("/projects/{gt_filename}/bsniffer/close")
 def bsniffer_close(gt_filename: str, session_id: str = Form(...)):
-    _project_name_from_gt_filename(gt_filename)
+    project_name_from_gt_filename(gt_filename)
     stop_bsniffer_session(session_id)
     return RedirectResponse(url="/", status_code=303)

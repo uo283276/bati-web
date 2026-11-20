@@ -53,7 +53,6 @@ class Settings:
     docker_platform: str | None
     default_run_timeout_s: int
     tbex_timeout_s: int
-    bati_container_name: str | None  # pre-started container name (Docker Compose mode)
     # Host folders shared with BATI Web as DATA_1..DATA_n (Docker mode):
     # (path inside the bati-web container, host path as the user wrote it).
     data_roots: tuple[tuple[str, str], ...] = ()
@@ -87,7 +86,6 @@ def get_settings() -> Settings:
         docker_platform=docker_platform,
         default_run_timeout_s=default_run_timeout_s,
         tbex_timeout_s=tbex_timeout_s,
-        bati_container_name=os.getenv("BATI_CONTAINER_NAME") or None,
         data_roots=_data_roots(),
         bati_user=(os.getenv("BATI_USER") or "auto").strip(),
     )

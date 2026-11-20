@@ -5,6 +5,7 @@ import threading
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import PlainTextResponse
 
+from .common import project_name_from_gt_filename
 from ..services.bati_runner import run_shell, run_tbex_load
 from ..services.container_service import ensure_docker_available
 from ..services.project_service import get_project_metadata
@@ -14,12 +15,6 @@ router = APIRouter()
 
 # In-memory registry of running TBEX jobs: run_id -> {"status", "returncode", "stdout", "stderr"}
 _tbex_jobs: dict[str, dict] = {}
-
-
-def _project_name_from_gt_filename(gt_filename: str) -> str:
-    if not gt_filename.endswith(".gt") or "/" in gt_filename or "\\" in gt_filename:
-        raise HTTPException(status_code=400, detail="Invalid project filename")
-    return gt_filename[:-3]
 
 
 def _run_tbex_background(project_name: str, gt_filename: str, job_id: str) -> None:
@@ -87,7 +82,7 @@ def bati_test():
 def tbex_load(gt_filename: str):
     """Start TBEX in a background thread and return a job_id immediately."""
     try:
-        project_name = _project_name_from_gt_filename(gt_filename)
+        project_name = project_name_from_gt_filename(gt_filename)
     except HTTPException:
         raise
     except ValueError as e:
@@ -112,7 +107,7 @@ def tbex_load(gt_filename: str):
 @router.get("/projects/{gt_filename}/tbex-status")
 def tbex_status(gt_filename: str):
     """Poll for the result of a previously started TBEX background job."""
-    project_name = _project_name_from_gt_filename(gt_filename)
+    project_name = project_name_from_gt_filename(gt_filename)
     job = _tbex_jobs.get(project_name)
 
     if job is None:

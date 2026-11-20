@@ -10,7 +10,6 @@ Provides functions to:
 from __future__ import annotations
 
 import requests
-from typing import Optional
 
 
 ENSEMBL_BASE_URL = "https://rest.ensembl.org"

@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Form
 from fastapi.responses import JSONResponse, HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from .common import project_name_from_gt_filename
 from ..services.bati_runner import (
     start_genetuner_session,
     send_genetuner_action,
@@ -24,19 +25,13 @@ router = APIRouter()
 templates = Jinja2Templates(directory="templates")
 
 
-def _project_name_from_gt_filename(gt_filename: str) -> str:
-    if not gt_filename.endswith(".gt") or "/" in gt_filename or "\\" in gt_filename:
-        raise HTTPException(status_code=400, detail="Invalid project filename")
-    return gt_filename[:-3]
-
-
 @router.get("/projects/{gt_filename}/genetuner/auto", response_class=HTMLResponse)
 def genetuner_auto_select(
     request: Request,
     gt_filename: str,
     gene: str | None = Query(None),
 ):
-    project_name = _project_name_from_gt_filename(gt_filename)
+    project_name = project_name_from_gt_filename(gt_filename)
 
     selected_gene = None
     try:
@@ -100,7 +95,7 @@ def genetuner_start(
     gt_filename: str,
     gene: str = Form(..., description="Gene or tbn file to open in GeneTuner"),
 ) -> JSONResponse:
-    project_name = _project_name_from_gt_filename(gt_filename)
+    project_name = project_name_from_gt_filename(gt_filename)
 
     try:
         project_metadata = get_project_metadata(project_name)
@@ -162,7 +157,7 @@ def genetuner_action(
     session_id: str = Form(...),
     action: str = Form(...),
 ) -> JSONResponse:
-    project_name = _project_name_from_gt_filename(gt_filename)
+    project_name = project_name_from_gt_filename(gt_filename)
     try:
         new_json = send_genetuner_action(session_id, action)
     except Exception as exc:
@@ -198,7 +193,7 @@ def genetuner_autosave(
     exon_state: str = Form(...),
 ):
     """Persist current exon state as a draft so the user can resume later."""
-    project_name = _project_name_from_gt_filename(gt_filename)
+    project_name = project_name_from_gt_filename(gt_filename)
     try:
         draft = json.loads(exon_state)
     except json.JSONDecodeError as exc:
@@ -226,7 +221,7 @@ def genetuner_close(
     If completed=true, mark the gene as done and clear the draft.
     If completed=false, just close the session (draft was already autosaved).
     """
-    project_name = _project_name_from_gt_filename(gt_filename)
+    project_name = project_name_from_gt_filename(gt_filename)
 
     # Always stop the backend process
     stop_genetuner_session(session_id)

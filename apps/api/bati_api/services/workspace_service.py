@@ -45,9 +45,6 @@ class WorkspacePaths:
     projects: str
 
 
-# In-memory registry: maps (workspace_root, external_folder_path) → UUID
-# Used to ensure consistent UUID generation for the same external folder
-_EXTERNAL_MOUNT_REGISTRY: dict[tuple[str, str], str] = {}
 WINDOWS_PATH_RE = re.compile(r"^[A-Za-z]:[\\/]|^\\\\")
 
 
@@ -87,32 +84,9 @@ def _is_relative_to(path: str, root: str) -> tuple[bool, str]:
     return rel == "." or not rel.startswith(".."), rel
 
 
-def _generate_uuid_for_path(absolute_path: str) -> str:
-    """
-    Generate a stable 8-character UUID for an external folder path.
-    Same absolute path always produces same UUID (within a session).
-    """
-    path_normalized = _norm_config_path(absolute_path)
-    hash_digest = hashlib.md5(path_normalized.encode()).hexdigest()
-    return hash_digest[:8]
-
-
-def get_or_create_external_mount_uuid(
-    workspace_root: str, external_folder_path: str
-) -> str:
-    """
-    Register an external folder and return its stable UUID.
-    If already registered, returns existing UUID.
-    """
-    workspace_abs = _norm_config_path(workspace_root)
-    external_abs = _norm_config_path(external_folder_path)
-
-    key = (workspace_abs, external_abs)
-
-    if key not in _EXTERNAL_MOUNT_REGISTRY:
-        _EXTERNAL_MOUNT_REGISTRY[key] = _generate_uuid_for_path(external_abs)
-    
-    return _EXTERNAL_MOUNT_REGISTRY[key]
+def external_link_id(path: str) -> str:
+    """Stable 8-character id for an external folder (suffix of its link name)."""
+    return hashlib.md5(_norm_config_path(path).encode()).hexdigest()[:8]
 
 
 def create_symlink_in_project(
@@ -362,10 +336,10 @@ def normalize_path_for_project(
         real_target_accessible = os.path.dirname(real_target_accessible)
         target_abs = real_target_abs
 
-    # Generate UUID and symlink name
-    uuid = get_or_create_external_mount_uuid(workspace_root, real_target_abs)
+    # Link name: <folder>_<id>
+    link_id = external_link_id(real_target_abs)
     folder_name = _basename(target_abs.rstrip("/\\"))
-    symlink_name = f"{folder_name}_{uuid}"
+    symlink_name = f"{folder_name}_{link_id}"
 
     # Create symlink in project folder
     symlink_rel_path = create_symlink_in_project(project_folder_abs, symlink_name, real_target_accessible)
@@ -411,23 +385,6 @@ def resolve_path(path_value: str, workspace_root: Optional[str] = None) -> str:
     return os.path.normpath(os.path.join(workspace_root, path_value))
 
 
-def get_all_external_mounts(workspace_root: str) -> dict[str, str]:
-    """
-    Get all external mounts registered for a specific workspace root.
-    
-    Returns:
-        dict mapping UUID → absolute path
-    """
-    workspace_abs = _norm_config_path(workspace_root)
-    result = {}
-    
-    for (ws_root, ext_path), uuid in _EXTERNAL_MOUNT_REGISTRY.items():
-        if ws_root == workspace_abs:
-            result[uuid] = ext_path
-    
-    return result
-
-
 def cleanup_external_mount_symlinks(project_folder: str) -> None:
     """
     Remove all symlinks in a project folder.
@@ -449,57 +406,14 @@ def cleanup_external_mount_symlinks(project_folder: str) -> None:
         pass  # Folder not empty or other error
 
 
-def to_container_path(
-    rel_path: str,
-    workspace_root: Optional[str] = None,
-    external_mounts: Optional[dict[str, str]] = None,
-) -> str:
-    """
-    Convert a workspace-relative path to its absolute path inside the Docker container.
-    
-    Docker setup:
-    - workspace_root is mounted at /home/test/workspace
-    - external folders are mounted at /home/test/external/{uuid}/
-    
-    Args:
-        rel_path: Path relative to workspace_root (may be a symlink like 'projects/myproj/prots_abc123/')
-        workspace_root: The workspace root (absolute). If None, uses global WORKSPACE_DIR.
-        external_mounts: dict mapping UUID → absolute path (for resolving external mounts)
-    
-    Returns:
-        Absolute path inside container
+def to_container_path(rel_path: str) -> str:
+    """Return where a ``.gt``-style relative path lives inside a BATI container.
+
+    The workspace root is linked into ``/home/test/workspace`` and every
+    external folder is mounted over its ``projects/<project>/<link>`` path, so
+    all project paths resolve under the BATI working directory.
     """
     if not rel_path:
         return ""
-    
-    if workspace_root is None:
-        settings = get_settings()
-        workspace_root = os.path.abspath(settings.workspace_dir)
-    else:
-        workspace_root = to_container_accessible_path(workspace_root)
-    
-    # Clean up the path
     clean_rel = rel_path.replace("\\", "/").lstrip("/")
-    external_key = clean_rel.rstrip("/")
-    if external_mounts and external_key in external_mounts:
-        return f"/home/test/workspace/{clean_rel}"
-    
-    # Check if this path contains a symlink to an external folder
-    # Symlinks are in pattern: projects/{project_name}/{symlink_name}_{uuid}/
-    # We need to check if it's a symlink and resolve it
-    
-    # First, try to resolve it as a regular workspace path
-    host_path = os.path.join(workspace_root, clean_rel)
-    
-    # If it's a symlink, resolve to the target and find matching external mount
-    if os.path.islink(host_path):
-        target = os.path.realpath(host_path)
-        if external_mounts:
-            for uuid, ext_path in external_mounts.items():
-                if target.startswith(os.path.normpath(ext_path)):
-                    # This is an external mount - use container path
-                    relative_within_external = os.path.relpath(target, ext_path)
-                    return f"/home/test/external/{uuid}/{relative_within_external}".replace("\\", "/")
-    
-    # Regular workspace path
     return f"/home/test/workspace/{clean_rel}"
