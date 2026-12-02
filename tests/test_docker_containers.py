@@ -4,12 +4,12 @@ import unittest
 import unittest.mock
 from unittest.mock import patch
 
-from apps.api.bati_api.services.container_service import (
+from apps.api.bati_api.infrastructure.docker_containers import (
     BATI_WORKDIR,
     _mount_args,
     get_bati_container_name,
 )
-from apps.api.bati_api.routes.tbex import docker_test
+from apps.api.bati_api.routes.system import docker_test
 
 
 class ContainerServiceTests(unittest.TestCase):
@@ -24,7 +24,7 @@ class ContainerServiceTests(unittest.TestCase):
         self.assertNotEqual(with_mount, other_mount)
 
     def test_new_container_sets_expected_workdir(self) -> None:
-        from apps.api.bati_api.services import container_service as cs
+        from apps.api.bati_api.infrastructure import docker_containers as cs
 
         calls: list[list[str]] = []
 
@@ -44,7 +44,7 @@ class ContainerServiceTests(unittest.TestCase):
         self.assertEqual(run_cmd[run_cmd.index("-w") + 1], BATI_WORKDIR)
 
     def test_container_match_uses_mount_fingerprint_not_reported_sources(self) -> None:
-        from apps.api.bati_api.services import container_service as cs
+        from apps.api.bati_api.infrastructure import docker_containers as cs
 
         expected = {"/home/test/project-workspace": ("bind", "/Users/ana/data")}
         labels = {
@@ -80,7 +80,7 @@ class ContainerServiceTests(unittest.TestCase):
         )
 
     def test_bati_user_setting(self) -> None:
-        from apps.api.bati_api.services import container_service as cs
+        from apps.api.bati_api.infrastructure import docker_containers as cs
         import tempfile, os
 
         cs._daemon_maps_file_ownership.cache_clear()
@@ -104,7 +104,7 @@ class ContainerServiceTests(unittest.TestCase):
                 cs.get_bati_user(folder)
 
     def test_new_container_hands_workdir_to_bati_user(self) -> None:
-        from apps.api.bati_api.services import container_service as cs
+        from apps.api.bati_api.infrastructure import docker_containers as cs
 
         calls: list[list[str]] = []
 
@@ -125,7 +125,7 @@ class ContainerServiceTests(unittest.TestCase):
         self.assertIn("chown 1000:1001 /home/test/workspace", run_cmd[-1])
 
     def test_docker_test_route_reports_available_docker(self) -> None:
-        with patch("apps.api.bati_api.routes.tbex.ensure_docker_available") as ensure_docker:
+        with patch("apps.api.bati_api.services.system_checks.ensure_docker_available") as ensure_docker:
             response = docker_test()
 
         ensure_docker.assert_called_once_with()
@@ -134,7 +134,7 @@ class ContainerServiceTests(unittest.TestCase):
 
     def test_docker_test_route_reports_docker_errors(self) -> None:
         with patch(
-            "apps.api.bati_api.routes.tbex.ensure_docker_available",
+            "apps.api.bati_api.services.system_checks.ensure_docker_available",
             side_effect=RuntimeError("socket unavailable"),
         ):
             response = docker_test()

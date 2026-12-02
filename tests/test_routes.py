@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from apps.api.bati_api.routes.common import project_name_from_gt_filename
 from apps.api.bati_api.routes.projects import create_project_route
 from apps.api.bati_api.services import bati_runner
-from apps.api.bati_api.services.project_service import get_project_gt_path, list_gt_projects
+from apps.api.bati_api.services.project_registry import get_project_gt_path, list_gt_projects
 
 
 class GtFilenameTests(unittest.TestCase):
@@ -30,8 +30,8 @@ class DockerExecCommandTests(unittest.TestCase):
         meta = {"workspace_root": "/data/1/ws", "external_links": {}}
         with patch.object(bati_runner, "ensure_bati_container", return_value="bati-c1"), \
              patch.object(bati_runner, "bati_exec_user_args", return_value=["--user", "1000:1000"]):
-            interactive = bati_runner._docker_exec_interactive_cmd(meta)
-            batch = bati_runner._docker_exec_base_cmd(meta)
+            interactive = bati_runner.interactive_exec_prefix(meta)
+            batch = bati_runner.exec_prefix(meta)
 
         self.assertEqual(
             interactive,
@@ -43,7 +43,7 @@ class DockerExecCommandTests(unittest.TestCase):
     def test_exec_prefix_without_user(self) -> None:
         with patch.object(bati_runner, "ensure_bati_container", return_value="bati-c1"), \
              patch.object(bati_runner, "bati_exec_user_args", return_value=[]):
-            cmd = bati_runner._docker_exec_interactive_cmd({"workspace_root": "/ws"})
+            cmd = bati_runner.interactive_exec_prefix({"workspace_root": "/ws"})
         self.assertEqual(cmd, ["docker", "exec", "-it", "-w", "/home/test/workspace", "bati-c1"])
 
 

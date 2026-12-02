@@ -56,15 +56,18 @@ DOCKER_SOCKET = "/var/run/docker.sock"
 
 
 def is_windows_path(path: str) -> bool:
+    """True for ``C:\\...``-style and UNC paths."""
     return bool(WINDOWS_PATH_RE.match(path or ""))
 
 
 def running_in_docker() -> bool:
+    """True when BATI Web itself runs inside a Docker container."""
     return os.path.exists("/.dockerenv")
 
 
 @dataclass(frozen=True)
 class HostMount:
+    """One shared folder: where it is here, how the user sees it, and its bind source."""
     container_path: str
     display_path: str
     bind_source: str
@@ -143,11 +146,6 @@ def _inspect_self_mounts() -> tuple[dict, ...]:
         return ()
 
 
-def reset_host_mount_cache() -> None:
-    """Forget the cached self-inspection (used by tests)."""
-    _inspect_self_mounts.cache_clear()
-
-
 # ── mount table ──────────────────────────────────────────────────────────────
 
 def get_host_mounts() -> list[HostMount]:
@@ -201,6 +199,7 @@ def get_host_mounts() -> list[HostMount]:
 
 
 def find_by_container_path(path: str) -> tuple[Optional[HostMount], str]:
+    """Mount containing a path seen by this process, and the path relative to it."""
     if not path or is_windows_path(path):
         return None, ""
     path_abs = _norm_any(path)
@@ -212,6 +211,7 @@ def find_by_container_path(path: str) -> tuple[Optional[HostMount], str]:
 
 
 def find_by_display_path(path: str) -> tuple[Optional[HostMount], str]:
+    """Mount containing a host path, and the path relative to it."""
     if not path:
         return None, ""
     path_norm = _norm_any(path)
@@ -238,4 +238,5 @@ def browse_roots() -> list[HostMount]:
 
 
 def join_path(root: str, rel: str) -> str:
+    """Join a relative path onto a POSIX or Windows root."""
     return _join(root, rel)

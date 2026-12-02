@@ -1,3 +1,17 @@
+"""
+Useful links service.
+
+Purpose
+-------
+Store the external links shown on the home page (Ensembl, BLAST, ...) and
+the ones users add, in ``PROJECTS_DIR/useful_links.json``.
+
+Why this file exists
+--------------------
+It is small app-level configuration that must survive restarts and live
+with the project files (so it is in the same Docker volume).
+"""
+
 from __future__ import annotations
 
 import json
@@ -11,6 +25,7 @@ from ..settings import get_settings
 
 @dataclass(frozen=True)
 class UsefulLink:
+    """A nickname and URL shown on the home page."""
     nickname: str
     url: str
 
@@ -26,6 +41,7 @@ def _legacy_links_path() -> str:
 
 
 def list_useful_links() -> list[UsefulLink]:
+    """Default links followed by the user's, from ``useful_links.json``."""
     path = _links_path()
     if not os.path.exists(path):
         path = _legacy_links_path()
@@ -50,6 +66,7 @@ def list_useful_links() -> list[UsefulLink]:
 
 
 def add_useful_link(nickname: str, url: str) -> UsefulLink:
+    """Validate and store a new link (ValueError for bad or duplicate input)."""
     link = UsefulLink(nickname=_clean_nickname(nickname), url=_clean_url(url))
     links = list_useful_links()
 

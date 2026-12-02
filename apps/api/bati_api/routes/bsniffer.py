@@ -1,415 +1,147 @@
+"""
+BSniffer pages and endpoints.
+
+Flow: ``bsniffer-load`` opens the next pending gene (skipping genes without
+hits) and redirects to the view; the view polls ``state``; buttons post to
+``action``. When BSniffer finishes a gene it closes, and the page is sent back
+to ``bsniffer-load`` for the next one. Logic in ``services.bsniffer_service``.
+"""
+
 from __future__ import annotations
 
-import os
-import re
 from typing import Optional
+from urllib.parse import quote
 
-from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 
-from .common import project_name_from_gt_filename
-from ..services.bati_runner import (
-    get_bsniffer_session,
-    refresh_bsniffer_session_output,
-    send_bsniffer_action,
-    start_bsniffer_session,
-    stop_bsniffer_session,
-)
-from ..services.gt_service import read_gt
-from ..services.project_service import get_project_metadata
-from ..services.project_state_service import (
-    annotate_tbn_used_hits,
-    get_all_bsniffer_genes,
-    mark_gene_no_hits,
-    mark_gene_skipped,
-    record_bsniffer_acceptance,
-)
-from ..services.run_service import log_project_error
-from ..services.workspace_service import resolve_path
+from ..services import bsniffer_service
+from ..services.bati_runner import stop_bsniffer_session
+from .common import http_error, project_name_from_gt_filename, templates
 
-templates = Jinja2Templates(directory="templates")
 router = APIRouter()
 
 
-def _read_text_file(path: str) -> str:
-    with open(path, "r", encoding="utf-8", errors="replace") as f:
-        return f.read()
+def _redirect(url: str) -> RedirectResponse:
+    return RedirectResponse(url=url, status_code=303)
 
 
-def _parse_bsniffer_stdout(stdout: str) -> dict[str, str | int | list[int] | None]:
-    gene_match = re.findall(r"\n([^\n]+)\nContig:", stdout)
-    contig_match = re.findall(r"Contig:\s*([^\n]+)", stdout)
-    combination_match = re.findall(r"Combination:\s*(\d+)", stdout)
-    score_match = re.findall(r"Raw score:\s*([^\n]+)", stdout)
-    combo_hits_match = re.findall(r"Raw score:\s*[^\n]+\n([0-9,\s]+)", stdout)
-
-    combination_hits: list[int] | None = None
-    if combo_hits_match:
-        raw_hits = combo_hits_match[-1].strip()
-        if raw_hits:
-            combination_hits = [int(x.strip()) for x in raw_hits.split(",") if x.strip().isdigit()]
-        else:
-            combination_hits = []
-
-    if not gene_match:
-        return {
-            "gene": None,
-            "gene_label": None,
-            "contig": None,
-            "combination": None,
-            "raw_score": None,
-            "combination_hits": None,
-        }
-
-    return {
-        "gene": gene_match[-1].strip(),
-        "gene_label": gene_match[-1].strip(),
-        "contig": contig_match[-1].strip() if contig_match else None,
-        "combination": int(combination_match[-1]) if combination_match else None,
-        "raw_score": score_match[-1].strip() if score_match else None,
-        "combination_hits": combination_hits,
-    }
+def _load_url(gt_filename: str, msg: str) -> str:
+    return f"/projects/{gt_filename}/bsniffer-load?msg={quote(msg)}"
 
 
-def _get_bsniffer_gene_tbn_path(project_name: str, gene_name: str) -> str:
-    gt = read_gt(project_name)
-    respath = gt.get("basepath")
-    if not respath:
-        raise HTTPException(status_code=400, detail="Project .gt does not define 'basepath'")
-
+def _open_or_redirect(project_name: str, gt_filename: str, gene: str, msg: str | None) -> RedirectResponse:
+    """Open ``gene`` in BSniffer; genes without hits are passed automatically."""
     try:
-        project_metadata = get_project_metadata(project_name)
+        session_id = bsniffer_service.open_gene(project_name, gt_filename, gene)
     except Exception as exc:
-        log_project_error(project_name, context="bsniffer.gene_tbn_path_metadata", error=exc)
-        project_metadata = {}
+        raise http_error(
+            exc, project_name=project_name, context="bsniffer.load", details={"gene": gene},
+            prefix=f"BSniffer execution error for gene '{gene}': ",
+        )
+    if session_id is None:
+        note = f"No hits found for {gene}, automatically passed."
+        return _redirect(_load_url(gt_filename, f"{msg} {note}" if msg else note))
 
-    workspace_root = project_metadata.get("workspace_root")
-    if not isinstance(workspace_root, str) or not workspace_root:
-        workspace_root = None
-
-    tbn_dir = resolve_path(respath, workspace_root=workspace_root)
-    return os.path.join(tbn_dir, gene_name, f"{gene_name}.tbn")
-
-
-def _render_bsniffer_loading(request: Request, project_name: str, session_id: str, stdout: str) -> HTMLResponse:
-    return templates.TemplateResponse(
-        "bsniffer_loading.html",
-        {
-            "request": request,
-            "project_name": project_name,
-            "session_id": session_id,
-            "stdout_preview": stdout[-4000:],
-        },
-    )
+    url = f"/projects/{project_name}/bsniffer/view?session_id={session_id}"
+    return _redirect(f"{url}&msg={quote(msg)}" if msg else url)
 
 
-def _build_bsniffer_view_context(project_name: str, session_id: str, stdout: str) -> dict[str, object] | None:
-    state = _parse_bsniffer_stdout(stdout)
-    gene_name = state["gene"]
-
-    if not isinstance(gene_name, str) or not gene_name:
-        return None
-
-    tbn_path = _get_bsniffer_gene_tbn_path(project_name, gene_name)
-    if not os.path.exists(tbn_path):
-        tbn_content = f"TBN file not found: {tbn_path}"
-    else:
-        tbn_content = _read_text_file(tbn_path)
-        tbn_content = annotate_tbn_used_hits(project_name, gene_name, tbn_content)
-
-    all_genes = get_all_bsniffer_genes(project_name)
-
-    return {
-        "project_name": project_name,
-        "session_id": session_id,
-        "gene_name": gene_name,
-        "contig_name": state["contig"],
-        "combination": state["combination"],
-        "raw_score": state["raw_score"],
-        "combination_hits": state["combination_hits"],
-        "tbn_content": tbn_content,
-        "all_genes": all_genes,
-    }
-
-
-def _get_first_pending_gene(project_name: str) -> str | None:
-    """Get the name of the first pending gene, or None if all are processed."""
-    all_genes = get_all_bsniffer_genes(project_name)
-    for gene in all_genes:
-        if gene["status"] == "pending":
-            return gene["name"]
-    return None
-
-
-def _bsniffer_load_impl(gt_filename: str, msg: str | None = None):
+def _load_next(gt_filename: str, msg: str | None = None) -> RedirectResponse:
     project_name = project_name_from_gt_filename(gt_filename)
-
-    # Find the first pending gene and load it directly
-    first_pending = _get_first_pending_gene(project_name)
-    if not first_pending:
-        url = "/?msg=No+pending+genes+left."
-        if msg:
-            import urllib.parse
-            url = f"/?msg={urllib.parse.quote(f'No pending genes left. {msg}')}"
-        return RedirectResponse(
-            status_code=303,
-            url=url
-        )
-
-    try:
-        project_metadata = get_project_metadata(project_name)
-    except Exception as exc:
-        log_project_error(project_name, context="bsniffer.load_metadata", error=exc)
-        project_metadata = None
-
-    try:
-        session_id, _ = start_bsniffer_session(
-            project_name, gt_filename, gene_name=first_pending, project_metadata=project_metadata
-        )
-    except ValueError as e:
-        if str(e).startswith("NO_HITS_FOUND"):
-            mark_gene_no_hits(project_name, first_pending)
-            new_msg = f"No hits found for {first_pending}, automatically passed."
-            comb_msg = f"{msg} {new_msg}" if msg else new_msg
-            import urllib.parse
-            # Auto-skip to the next pending gene by redirecting to this same endpoint
-            return RedirectResponse(
-                url=f"/projects/{gt_filename}/bsniffer-load?msg={urllib.parse.quote(comb_msg)}", status_code=303
-            )
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        log_project_error(
-            project_name,
-            context="bsniffer.load",
-            error=e,
-            details={"gene": first_pending},
-        )
-        raise HTTPException(status_code=500, detail=f"BSniffer execution error: {e}")
-
-    url_base = f"/projects/{project_name}/bsniffer/view?session_id={session_id}"
-    if msg:
-        import urllib.parse
-        url_base += f"&msg={urllib.parse.quote(msg)}"
-
-    return RedirectResponse(
-        url=url_base,
-        status_code=303,
-    )
+    gene = bsniffer_service.first_pending_gene(project_name)
+    if not gene:
+        return _redirect("/?msg=" + quote(f"No pending genes left. {msg}" if msg else "No pending genes left."))
+    return _open_or_redirect(project_name, gt_filename, gene, msg)
 
 
 @router.get("/projects/{gt_filename}/bsniffer-load")
 def bsniffer_load_get(gt_filename: str, msg: str | None = None):
-    return _bsniffer_load_impl(gt_filename, msg=msg)
+    """Open the next pending gene (used by redirects)."""
+    return _load_next(gt_filename, msg=msg)
 
 
 @router.post("/projects/{gt_filename}/bsniffer-load")
 def bsniffer_load(gt_filename: str):
-    return _bsniffer_load_impl(gt_filename)
+    """Open the next pending gene (home page button)."""
+    return _load_next(gt_filename)
 
 
 @router.post("/projects/{gt_filename}/bsniffer-load-gene")
 def bsniffer_load_gene(gt_filename: str, gene_name: str = Form(...)):
-    """Start a fresh BSniffer session targeting a specific gene directly."""
-    project_name = project_name_from_gt_filename(gt_filename)
-
-    try:
-        project_metadata = get_project_metadata(project_name)
-    except Exception as exc:
-        log_project_error(project_name, context="bsniffer.load_gene_metadata", error=exc)
-        project_metadata = None
-
-    try:
-        session_id, _ = start_bsniffer_session(project_name, gt_filename, gene_name=gene_name, project_metadata=project_metadata)
-    except ValueError as e:
-        if str(e).startswith("NO_HITS_FOUND"):
-            mark_gene_no_hits(project_name, gene_name)
-            return RedirectResponse(
-                url=f"/projects/{gt_filename}/bsniffer-load?msg=No+hits+found+for+{gene_name},+automatically+passed.", status_code=303
-            )
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        log_project_error(
-            project_name,
-            context="bsniffer.load_gene",
-            error=e,
-            details={"gene": gene_name},
-        )
-        raise HTTPException(status_code=500, detail=f"BSniffer execution error for gene '{gene_name}': {e}")
-
-    return RedirectResponse(
-        url=f"/projects/{project_name}/bsniffer/view?session_id={session_id}",
-        status_code=303,
-    )
+    """Open a specific gene chosen in the gene navigator."""
+    return _open_or_redirect(project_name_from_gt_filename(gt_filename), gt_filename, gene_name, None)
 
 
 @router.get("/projects/{project_name}/bsniffer/view", response_class=HTMLResponse)
 def bsniffer_view(request: Request, project_name: str, session_id: str, msg: str | None = None):
+    """BSniffer page, or a loading page while BSniffer starts."""
     try:
-        get_bsniffer_session(session_id)
+        stdout, context = bsniffer_service.session_view(project_name, session_id)
     except KeyError:
-        raise HTTPException(status_code=404, detail="Unknown BSniffer session")
-
-    try:
-        refresh_bsniffer_session_output(session_id, timeout_s=1.0)
-    except Exception as exc:
-        log_project_error(
-            project_name,
-            context="bsniffer.view_refresh",
-            error=exc,
-            details={"session_id": session_id},
-        )
-        pass
-
-    session = get_bsniffer_session(session_id)
-    stdout = session.transcript
-    context = _build_bsniffer_view_context(project_name, session_id, stdout)
+        raise http_error(KeyError("Unknown BSniffer session"))
 
     if context is None:
-        return _render_bsniffer_loading(request, project_name, session_id, stdout)
-
-    return templates.TemplateResponse(
-        "bsniffer_view.html",
-        {
-            "request": request,
-            **context,
-        },
-    )
+        return templates.TemplateResponse(
+            "bsniffer_loading.html",
+            {"request": request, "project_name": project_name, "session_id": session_id, "stdout_preview": stdout[-4000:]},
+        )
+    return templates.TemplateResponse("bsniffer_view.html", {"request": request, **context})
 
 
 @router.get("/projects/{project_name}/bsniffer/state")
 def bsniffer_state(project_name: str, session_id: str):
-    """Return the current BSniffer session state as JSON for AJAX updates."""
+    """Current BSniffer state as JSON (polled by the page)."""
     try:
-        get_bsniffer_session(session_id)
+        stdout, context = bsniffer_service.session_view(project_name, session_id)
     except KeyError:
-        raise HTTPException(status_code=404, detail="Unknown BSniffer session")
-
-    try:
-        refresh_bsniffer_session_output(session_id, timeout_s=1.0)
-    except Exception as exc:
-        log_project_error(
-            project_name,
-            context="bsniffer.state_refresh",
-            error=exc,
-            details={"session_id": session_id},
-        )
-        pass
-
-    session = get_bsniffer_session(session_id)
-    stdout = session.transcript
-    context = _build_bsniffer_view_context(project_name, session_id, stdout)
+        raise http_error(KeyError("Unknown BSniffer session"))
 
     if context is None:
         return JSONResponse({"status": "loading", "stdout_preview": stdout[-2000:]})
 
+    hits = context["combination_hits"]
     return JSONResponse({
         "status": "ready",
         "gene_name": context["gene_name"],
         "contig_name": context["contig_name"],
         "combination": context["combination"],
         "raw_score": context["raw_score"],
-        "combination_hits": (", ".join(map(str, context["combination_hits"]))
-                             if context["combination_hits"] else "-"),
+        "combination_hits": ", ".join(map(str, hits)) if hits else "-",
         "tbn_content": context["tbn_content"],
     })
 
 
 @router.post("/projects/{gt_filename}/bsniffer/action")
-def bsniffer_action(gt_filename: str, action: str = Form(...), session_id: str = Form(...), manual_combination: Optional[str] = Form(None)):
+def bsniffer_action(
+    gt_filename: str,
+    action: str = Form(...),
+    session_id: str = Form(...),
+    manual_combination: Optional[str] = Form(None),
+):
+    """Apply a button press; redirect to the next gene when this one is done."""
     project_name = project_name_from_gt_filename(gt_filename)
-
     try:
-        session = get_bsniffer_session(session_id)
+        outcome = bsniffer_service.apply_action(project_name, session_id, action, manual_combination)
     except KeyError:
-        raise HTTPException(status_code=404, detail="Unknown BSniffer session")
-
-    state_before = _parse_bsniffer_stdout(session.transcript)
-    gene_name_before = state_before["gene"]
-
-    action_map = {
-        "accept_combination": "1",
-        "previous_combination": "2",
-        "next_combination": "3",
-        "previous_contig": "4",
-        "next_contig": "5",
-        "enter_manually": "6",
-        "pass_gene": "pass_gene",
-    }
-
-    action_input = action_map.get(action)
-    if action_input is None:
-        raise HTTPException(status_code=400, detail=f"Unsupported BSniffer action: {action}")
-
-    try:
-        if action == "accept_combination":
-            send_bsniffer_action(session_id, "1")
-        elif action == "enter_manually":
-            if not manual_combination:
-                raise HTTPException(status_code=400, detail="manual_combination is required for enter_manually action")
-            send_bsniffer_action(session_id, "6", manual_combination=manual_combination)
-        else:
-            send_bsniffer_action(session_id, action_input)
-
-        if action in ("accept_combination", "enter_manually"):
-            if not isinstance(gene_name_before, str) or not gene_name_before:
-                raise HTTPException(status_code=500, detail="Could not determine accepted gene before BSniffer action")
-
-            selected_combination = state_before["combination"]
-            raw_score = state_before["raw_score"]
-            contig_tbn = state_before["contig"]
-            combination_hits = state_before["combination_hits"]
-
-            # For enter_manually, parse the combination_hits from the raw string
-            if action == "enter_manually" and manual_combination:
-                import re
-                parsed = [int(x) for x in re.split(r'\D+', manual_combination.strip()) if x.isdigit()]
-                combination_hits = parsed if parsed else combination_hits
-
-            record_bsniffer_acceptance(
-                project_name,
-                gene_name_before,
-                selected_combination=selected_combination if isinstance(selected_combination, int) else None,
-                combination_hits=combination_hits if isinstance(combination_hits, list) else None,
-                raw_score=raw_score, # type: ignore
-                contig_tbn=contig_tbn if isinstance(contig_tbn, str) else None,
-            )
-
-        elif action == "pass_gene":
-            if not isinstance(gene_name_before, str) or not gene_name_before:
-                raise HTTPException(status_code=500, detail="Could not determine skipped gene before BSniffer action")
-
-            mark_gene_skipped(project_name, gene_name_before)
-    except Exception as e:
-        log_project_error(
-            project_name,
-            context="bsniffer.action",
-            error=e,
+        raise http_error(KeyError("Unknown BSniffer session"))
+    except ValueError as exc:
+        raise http_error(exc)
+    except Exception as exc:
+        raise http_error(
+            exc, project_name=project_name, context="bsniffer.action",
             details={"session_id": session_id, "action": action},
+            prefix="BSniffer action execution error: ",
         )
-        raise HTTPException(status_code=500, detail=f"BSniffer action execution error: {e}")
 
-    try:
-        session_after = get_bsniffer_session(session_id)
-        session_is_alive = session_after.process.isalive()
-    except KeyError:
-        session_is_alive = False
-
-    if not session_is_alive:
-        stop_bsniffer_session(session_id)
-        import urllib.parse
-        if action == "pass_gene" and isinstance(gene_name_before, str):
-            msg = urllib.parse.quote(f"Skipped {gene_name_before}.")
-            return JSONResponse({"redirect": f"/projects/{gt_filename}/bsniffer-load?msg={msg}"})
-        if action in ("accept_combination", "enter_manually") and isinstance(gene_name_before, str):
-            msg = urllib.parse.quote(f"Accepted {gene_name_before}.")
-            return JSONResponse({"redirect": f"/projects/{gt_filename}/bsniffer-load?msg={msg}"})
-
+    if outcome.finished_gene:
+        return JSONResponse({"redirect": _load_url(gt_filename, f"{outcome.verb} {outcome.finished_gene}.")})
     return JSONResponse({"status": "ok"})
 
 
 @router.post("/projects/{gt_filename}/bsniffer/close")
 def bsniffer_close(gt_filename: str, session_id: str = Form(...)):
+    """Close the session and go home."""
     project_name_from_gt_filename(gt_filename)
     stop_bsniffer_session(session_id)
-    return RedirectResponse(url="/", status_code=303)
+    return _redirect("/")

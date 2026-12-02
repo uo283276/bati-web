@@ -88,7 +88,7 @@ so existing projects keep working; new setups should use `DATA_n`.
 When BATI Web runs in Docker it creates the BATI tool containers through the
 host's Docker socket, so their bind mounts must use paths the Docker daemon
 understands. BATI Web keeps a table of its own mounts
-(`services/host_mounts.py`), built from `DATA_n` and from `docker inspect` of
+(`infrastructure/host_mounts.py`), built from `DATA_n` and from `docker inspect` of
 its own container, and translates between three spellings of each path:
 
 - the host path shown to and typed by the user (`C:\Users\ana\BATI-data\x`);
@@ -125,26 +125,28 @@ in Docker; links in `{project}/` are re-pointed automatically when the mode
 changes. Files written by older versions (absolute paths) are migrated on
 first use.
 
-## Backend Organization
+## Code Organization
 
-- `apps/api/bati_api/main.py`: FastAPI app and router registration.
-- `apps/api/bati_api/routes/`: HTTP endpoints and template rendering.
-- `apps/api/bati_api/services/project_service.py`: project metadata, `.gt`
-  creation, project discovery, and gene-copy helpers.
-- `apps/api/bati_api/services/gt_service.py`: `.gt` parsing and path resolution.
-- `apps/api/bati_api/services/workspace_service.py`: path normalisation and
-  translation.
-- `apps/api/bati_api/services/host_mounts.py`: mount table used for path
-  translation in Docker.
-- `apps/api/bati_api/services/project_state_service.py`: BSniffer, GeneTuner,
-  and BGmix workflow state.
-- `apps/api/bati_api/services/bati_runner.py`: Docker/pexpect orchestration for
-  BATI commands.
-- `apps/api/bati_api/services/container_service.py`: long-lived BATI Docker
-  container lifecycle.
-- `apps/api/bati_api/bati_refactors/`: the patched `genetuner` (see its README).
-- `templates/`: Jinja templates for the browser UI.
-- `scripts/`: static JavaScript loaded by templates through `/scripts/...`.
+The backend (`apps/api/bati_api/`) has three layers; each one only imports
+the layers below it (checked by `tests/test_architecture.py`):
+
+```
+routes/          presentation: HTTP endpoints, Jinja pages, error → HTTP status
+   │
+services/        application logic: projects, genes, workflow state, one
+   │             service per BATI step (TBEX, BSniffer, GeneTuner, BGmix, summary)
+   │
+infrastructure/  Docker containers, host folders and path translation, Ensembl API
+   │
+settings.py      configuration from environment variables
+```
+
+Front-end files: `templates/` (Jinja pages), `scripts/` (browser JavaScript,
+served at `/scripts/...`) and `icons/`. The only patched BATI tool,
+`genetuner`, is in `apps/api/bati_api/bati_refactors/` with its own README.
+
+A walk-through of every module, in Spanish, is in
+[`docs/guia-del-codigo.md`](docs/guia-del-codigo.md).
 
 ## Build And Publish The Image
 

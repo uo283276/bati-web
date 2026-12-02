@@ -29,12 +29,13 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from .workspace_service import ensure_workspace_structure
+from ..infrastructure.paths import ensure_workspace_structure
 from .gt_service import get_tbn_dir
 
 
 @dataclass(frozen=True)
 class RunInfo:
+    """Where one run's logs are stored."""
     run_id: str
     run_dir: str
     stdout_path: str
@@ -59,7 +60,7 @@ def _project_artifact_root(project_name: str) -> str:
         tbn_dir = os.path.normpath(get_tbn_dir(project_name))
         return os.path.dirname(tbn_dir)
     except Exception:
-        from .project_service import get_project_gt_path
+        from .project_registry import get_project_gt_path
 
         return os.path.dirname(get_project_gt_path(project_name))
 
@@ -114,6 +115,7 @@ def create_run(
     project_ref: str | None = None,
     timeout_s: int | None = None,
 ) -> RunInfo:
+    """Create the log folder and metadata for a new command run."""
     ensure_workspace_structure()
 
     run_id = str(uuid.uuid4())[:8]
@@ -155,6 +157,7 @@ def create_run(
 
 
 def finish_run(run: RunInfo, *, status: str) -> None:
+    """Record the final status and end time of a run."""
     with open(run.meta_path, "r", encoding="utf-8") as f:
         meta = json.load(f)
 
@@ -167,12 +170,14 @@ def finish_run(run: RunInfo, *, status: str) -> None:
 
 
 def write_text(path: str, content: str) -> None:
+    """Write a log file (creating its folder)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
 
 
 def read_run_logs(project_name: str, run_id: str) -> dict[str, str]:
+    """Metadata, stdout and stderr of a run (empty strings if missing)."""
     project_root = _project_artifact_root(project_name)
     run_dir = os.path.join(project_root, "runs", run_id)
 

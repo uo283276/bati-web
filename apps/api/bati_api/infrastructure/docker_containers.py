@@ -1,14 +1,37 @@
 """
-Persistent BATI container management.
+BATI tool containers.
 
 Purpose
 -------
-Manage long-lived BATI containers for user workspaces.
-All BATI tools run inside containers via `docker exec`.
+Create, reuse and inspect the long-lived Docker containers in which the BATI
+tools run (image ``mohingudino/bati:multiv3`` by default). Every tool call is
+a ``docker exec`` into one of them.
 
-With per-project workspace roots, containers are now organized per workspace_root.
-Each workspace_root can have multiple projects; they share a container.
-External folders are mounted on-demand based on project metadata.
+How containers are organised
+----------------------------
+- One container per workspace root and set of external folders; the name is
+  a hash of both (``bati-web-session-<hash>``).
+- Mounts: the workspace root at ``/home/test/project-workspace`` (linked
+  item by item into ``/home/test/workspace``, the tools' working directory),
+  the projects folder at ``/home/test/bati-projects`` (linked as
+  ``workspace/projects``), and each external folder over its
+  ``projects/<name>/<link>`` path.
+- Labels record the setup revision, a fingerprint of the mounts and the user
+  the tools run as. A container whose labels do not match is recreated, so
+  containers never keep a stale setup. Bump ``BATI_CONTAINER_REVISION`` when
+  the setup changes.
+- On a plain Linux daemon the tools run as the owner of the data
+  (``BATI_USER``), so results are not root-owned.
+
+Why this file exists
+--------------------
+Docker details (mount syntax, Docker Desktop quirks, labels) stay here; the
+rest of the app only asks for "the container for this project".
+
+Main entry points
+-----------------
+``ensure_bati_container``, ``bati_exec_user_args``, ``ensure_docker_available``,
+``container_file_mtime``, ``copy_from_container``.
 """
 
 from __future__ import annotations
@@ -22,7 +45,7 @@ from functools import lru_cache
 from typing import Optional
 
 from ..settings import get_settings
-from .workspace_service import (
+from .paths import (
     ensure_workspace_structure,
     get_workspace_paths,
     to_container_accessible_path,
@@ -81,22 +104,11 @@ def _run_docker_cmd(args: list[str], *, timeout_s: int = 30) -> subprocess.Compl
 
 
 def ensure_docker_available() -> None:
+    """Raise RuntimeError if the docker CLI or daemon is not usable."""
     p = _run_docker_cmd(["info"], timeout_s=15)
     if p.returncode != 0:
         stderr = p.stderr.strip() or p.stdout.strip() or "unknown Docker error"
         raise RuntimeError(f"Docker is not available: {stderr}")
-
-
-def get_bati_container_status(
-    workspace_root: Optional[str] = None,
-    external_mounts: Optional[dict[str, str]] = None,
-) -> dict[str, object]:
-    name = get_bati_container_name(workspace_root, external_mounts)
-    return {
-        "name": name,
-        "exists": _container_exists(name),
-        "running": _container_running(name),
-    }
 
 
 def _container_exists(name: str) -> bool:
@@ -339,25 +351,34 @@ def ensure_bati_container(
     return name
 
 
-def stop_bati_container(
-    workspace_root: Optional[str] = None,
-    external_mounts: Optional[dict[str, str]] = None,
-) -> None:
-    name = get_bati_container_name(workspace_root, external_mounts)
-    if not _container_exists(name):
-        return
-    p = _run_docker_cmd(["stop", name])
-    if p.returncode != 0:
-        raise RuntimeError(f"Could not stop BATI container: {p.stderr}")
-
-
 def remove_bati_container(
     workspace_root: Optional[str] = None,
     external_mounts: Optional[dict[str, str]] = None,
 ) -> None:
+    """Force-remove the container for this workspace root and mounts, if any."""
     name = get_bati_container_name(workspace_root, external_mounts)
     if not _container_exists(name):
         return
     p = _run_docker_cmd(["rm", "-f", name])
     if p.returncode != 0:
         raise RuntimeError(f"Could not remove BATI container: {p.stderr}")
+
+
+# ── files inside a BATI container ────────────────────────────────────────────
+
+def container_file_mtime(container_name: str, path: str) -> Optional[float]:
+    """Modification time of a non-empty file inside a container, or None."""
+    if _run_docker_cmd(["exec", container_name, "test", "-s", path]).returncode != 0:
+        return None
+    p = _run_docker_cmd(["exec", container_name, "stat", "-c", "%Y", path])
+    try:
+        return float(p.stdout.strip()) if p.returncode == 0 else None
+    except ValueError:
+        return None
+
+
+def copy_from_container(container_name: str, source: str, destination: str) -> None:
+    """Copy a file out of a container (``docker cp``)."""
+    p = _run_docker_cmd(["cp", f"{container_name}:{source}", destination], timeout_s=120)
+    if p.returncode != 0:
+        raise RuntimeError(f"Could not copy {source} from {container_name}: {p.stderr.strip()}")

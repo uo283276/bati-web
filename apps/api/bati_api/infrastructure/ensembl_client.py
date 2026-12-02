@@ -1,15 +1,26 @@
 """
-Ensembl REST API client for downloading gene sequences.
+Ensembl REST API client.
 
-Provides functions to:
-- Look up gene symbols and get their IDs
-- Retrieve canonical transcript information
-- Download protein and nucleotide sequences
+Purpose
+-------
+Small wrappers over https://rest.ensembl.org used by the "Download from
+Ensembl" mode of the new-project form: look up a gene symbol, find its
+canonical transcript and download protein / nucleotide sequences as FASTA.
+
+Why this file exists
+--------------------
+It is the only module that talks to an external web service. Every function
+returns None (or an empty list) on network or API errors instead of raising;
+``services.ensembl_import_service`` turns that into user-facing messages.
 """
 
 from __future__ import annotations
 
+import logging
+
 import requests
+
+logger = logging.getLogger(__name__)
 
 
 ENSEMBL_BASE_URL = "https://rest.ensembl.org"
@@ -24,7 +35,7 @@ def _ensembl_request(url: str) -> dict | list | None:
         else:
             return None
     except Exception as e:
-        print(f"Ensembl API error: {e}")
+        logger.warning("Ensembl API error: %s", e)
         return None
 
 

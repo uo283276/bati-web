@@ -1,28 +1,32 @@
 """
-BATI runner.
+BATI runner: run the BATI command-line tools.
 
 Purpose
 -------
-Execute BATI tools inside the configured Docker image using the fixed local
-workspace mounted into the container.
+Execute the BATI tools inside the project's container and talk to the
+interactive ones:
+
+- ``run_shell`` / ``run_tbex_load``: one-shot commands (TBEX), with run logs;
+- BSniffer, GeneTuner and BGmix sessions: ``pexpect`` keeps a ``docker exec
+  -it`` process open per session, sends keys and collects output. Sessions
+  are kept in memory by id and closed after 30 minutes idle.
 
 Why this file exists
 --------------------
-The application must isolate Docker/BATI execution details from both the HTTP
-layer and the project/run persistence logic.
+The Perl tools are menu-driven terminal programs written for humans. This
+module hides that (prompts, TTYs, retries) behind plain functions; the
+workflow services (``tbex_service``, ``bsniffer_service``, ...) decide what
+to do with the results.
 
-Responsibilities
-----------------
-- build Docker commands for BATI execution
-- run non-interactive shell commands inside the BATI container
-- automate the minimal stdin interaction required for TBEX project loading
-- automate the minimal stdin interaction required for BSniffer project loading
-
-Non-responsibilities
---------------------
-- it does not create project `.gt` files
-- it does not decide workspace structure
-- it does not own run metadata format
+Things to know
+--------------
+- Always pass ``<project>.gt``, never the bare name: a project with external
+  folders also has a ``projects/<project>/`` folder that BATI would open.
+- Interactive tools need a TTY (``docker exec -it``); BSniffer prints nothing
+  without one.
+- GeneTuner is the patched copy in ``bati_refactors/genetuner`` (``--webout``
+  JSON mode), copied into the container before each session.
+- ``exec_prefix`` / ``interactive_exec_prefix`` end with the container name.
 """
 
 from __future__ import annotations
@@ -37,12 +41,13 @@ from typing import Optional, Sequence
 import pexpect
 
 from ..settings import BASE_DIR, get_settings
-from .container_service import bati_exec_user_args, ensure_bati_container
+from ..infrastructure.docker_containers import bati_exec_user_args, ensure_bati_container
 from .run_service import RunInfo, create_run, finish_run, write_text
 
 
 @dataclass(frozen=True)
 class RunResult:
+    """Outcome of a one-shot command, with the id of its run logs."""
     run_id: str
     step: str
     returncode: int
@@ -53,6 +58,7 @@ class RunResult:
 
 @dataclass
 class BSnifferSession:
+    """An open BSniffer process and everything it printed so far."""
     session_id: str
     project_name: str
     gt_filename: str
@@ -63,6 +69,7 @@ class BSnifferSession:
 
 @dataclass
 class GeneTunerSession:
+    """An open GeneTuner (``--webout``) process and its last JSON answer."""
     session_id: str
     project_name: str
     gt_filename: str
@@ -74,6 +81,7 @@ class GeneTunerSession:
 
 @dataclass
 class BgmixSession:
+    """An open BGmix process, its output and the container it runs in."""
     session_id: str
     project_name: str
     gt_filename: str
@@ -147,7 +155,8 @@ def ensure_patched_genetuner(project_metadata: Optional[dict] = None) -> None:
 BATI_SUMMARY_SCRIPT = "/home/blib/lib/vBIO/summary.pl"
 
 
-def _docker_exec_base_cmd(project_metadata: Optional[dict] = None) -> list[str]:
+def exec_prefix(project_metadata: Optional[dict] = None) -> list[str]:
+    """``docker exec -i ... <container>`` for the project's container (ends with its name)."""
     workspace_root, external_mounts = _extract_container_info(project_metadata)
     container_name = ensure_bati_container(
         workspace_root=workspace_root,
@@ -171,7 +180,8 @@ def _finalize_run(run: RunInfo, *, rc: int, stdout: str, stderr: str) -> RunResu
         run_dir=run.run_dir,
     )
 
-def _docker_exec_interactive_cmd(project_metadata: Optional[dict] = None) -> list[str]:
+def interactive_exec_prefix(project_metadata: Optional[dict] = None) -> list[str]:
+    """Like ``exec_prefix`` but with a TTY (``-it``), for the menu-driven tools."""
     workspace_root, external_mounts = _extract_container_info(project_metadata)
     container_name = ensure_bati_container(
         workspace_root=workspace_root,
@@ -195,6 +205,7 @@ def _append_pexpect_output(session: BSnifferSession) -> None:
 
 
 def refresh_bsniffer_session_output(session_id: str, timeout_s: float = 0.5) -> str:
+    """Read any new BSniffer output and return the whole transcript."""
     session = get_bsniffer_session(session_id)
     session.process.timeout = timeout_s
     try:
@@ -209,6 +220,7 @@ def refresh_bsniffer_session_output(session_id: str, timeout_s: float = 0.5) -> 
 
 
 def cleanup_stale_bsniffer_sessions(max_idle_s: float = 1800.0) -> None:
+    """Close BSniffer sessions idle for longer than ``max_idle_s``."""
     now = time.time()
     stale_ids: list[str] = []
 
@@ -223,6 +235,7 @@ def cleanup_stale_bsniffer_sessions(max_idle_s: float = 1800.0) -> None:
         stop_bsniffer_session(session_id)
 
 def cleanup_stale_genetuner_sessions(max_idle_s: float = 1800.0) -> None:
+    """Close GeneTuner sessions idle for longer than ``max_idle_s``."""
     now = time.time()
     stale_ids: list[str] = []
 
@@ -245,6 +258,7 @@ def run_shell(
     timeout_s: Optional[int] = None,
     project_metadata: Optional[dict] = None,
 ) -> RunResult:
+    """Run a shell command in the project's container and store its run logs."""
     settings = get_settings()
     timeout = timeout_s or settings.default_run_timeout_s
 
@@ -259,7 +273,7 @@ def run_shell(
         timeout_s=timeout,
     )
 
-    cmd = _docker_exec_base_cmd(project_metadata=project_metadata) + ["sh", "-lc", shell_cmd]
+    cmd = exec_prefix(project_metadata=project_metadata) + ["sh", "-lc", shell_cmd]
 
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -285,6 +299,7 @@ def run_tbex_load(
     stdin_attempts: Optional[Sequence[str]] = None,
     project_metadata: Optional[dict] = None,
 ) -> RunResult:
+    """Run TBEX for a project (answers its menu: load project, then quit)."""
     settings = get_settings()
     timeout = settings.tbex_timeout_s
 
@@ -310,7 +325,7 @@ def run_tbex_load(
         timeout_s=timeout,
     )
 
-    cmd = _docker_exec_base_cmd(project_metadata=project_metadata) + ["tbex"]
+    cmd = exec_prefix(project_metadata=project_metadata) + ["tbex"]
 
     last_stdout, last_stderr, last_rc = "", "", 1
 
@@ -350,6 +365,7 @@ def start_bsniffer_session(
     timeout_s: Optional[int] = None,
     project_metadata: Optional[dict] = None,
 ) -> tuple[str, str]:
+    """Open BSniffer on a gene; raise ValueError("NO_HITS_FOUND...") if it has none."""
     if "/" in gt_filename or "\\" in gt_filename or not gt_filename.endswith(".gt"):
         raise ValueError("Invalid project filename")
 
@@ -363,7 +379,7 @@ def start_bsniffer_session(
     # Current BATI images expect the .gt filename here; older versions accepted the bare name.
     if gene_name:
         project_ref = gt_filename if gt_filename.endswith(".gt") else f"{gt_filename}.gt"
-        cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bsniffer", project_ref, gene_name]
+        cmd = interactive_exec_prefix(project_metadata=project_metadata) + ["bsniffer", project_ref, gene_name]
         process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout)
 
         session_id = str(uuid.uuid4())[:8]
@@ -405,7 +421,7 @@ def start_bsniffer_session(
 
     # Default path: launch bsniffer interactively and select the existing project
     # before returning the session.
-    cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bsniffer"]
+    cmd = interactive_exec_prefix(project_metadata=project_metadata) + ["bsniffer"]
     process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout)
 
     session_id = str(uuid.uuid4())[:8]
@@ -446,38 +462,11 @@ def start_bsniffer_session(
 
 
 def get_bsniffer_session(session_id: str) -> BSnifferSession:
+    """Session by id (KeyError if unknown)."""
     session = _BSNIFFER_SESSIONS.get(session_id)
     if session is None:
         raise KeyError(f"Unknown BSniffer session: {session_id}")
     return session
-
-def run_mark_used_hits_standalone(project_name: str, gt_filename: str, gene_name: str, timeout_s: Optional[int] = 10) -> None:
-    """
-    Spawns a temporary BSniffer session just to run option '7' (Mark used hits) and exit.
-    This guarantees that the .tbn file is fully updated with any freshly saved XML state
-    without changing the Perl script or disrupting the active interactive session.
-    """
-    from .project_service import get_project_metadata
-    try:
-        project_metadata = get_project_metadata(project_name)
-    except FileNotFoundError:
-        return
-
-    project_ref = gt_filename if gt_filename.endswith(".gt") else f"{gt_filename}.gt"
-    cmd = _docker_exec_interactive_cmd(project_metadata=project_metadata) + ["bsniffer", project_ref, gene_name]
-    
-    try:
-        process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout_s)
-        process.expect(r"Please type option number")
-        
-        process.sendline("7")
-        process.expect(r"Please type option number")
-        
-        process.sendline("9") # Quit
-        process.close()
-    except Exception as e:
-        print(f"Failed to automatically mark used hits for {gene_name}: {e}")
-
 
 def _mark_used_hits_in_active_bsniffer_session(session: BSnifferSession, timeout: int) -> None:
     try:
@@ -492,6 +481,7 @@ def _mark_used_hits_in_active_bsniffer_session(session: BSnifferSession, timeout
 
 
 def send_bsniffer_action(session_id: str, action_input: str, *, timeout_s: Optional[int] = None, manual_combination: Optional[str] = None) -> str:
+    """Send a menu key to BSniffer and wait for its next screen."""
     settings = get_settings()
     timeout = timeout_s or max(settings.default_run_timeout_s, 20)
 
@@ -602,6 +592,7 @@ def send_bsniffer_action(session_id: str, action_input: str, *, timeout_s: Optio
 
 
 def stop_bsniffer_session(session_id: str) -> None:
+    """Quit BSniffer and forget the session."""
     session = _BSNIFFER_SESSIONS.pop(session_id, None)
     if session is None:
         return
@@ -633,6 +624,7 @@ def start_genetuner_session(
     timeout_s: Optional[int] = None,
     project_metadata: Optional[dict] = None,
 ) -> tuple[str, str]:
+    """Open the patched GeneTuner on a gene; return ``(session_id, first JSON)``."""
     settings = get_settings()
     timeout = timeout_s or max(settings.default_run_timeout_s, 20)
 
@@ -643,9 +635,9 @@ def start_genetuner_session(
     # project with external links also has a projects/<name>/ folder, and
     # BATI would pick that folder instead of projects/<name>.gt.
     project_ref = gt_filename if gt_filename.endswith(".gt") else f"{gt_filename}.gt"
-    exec_prefix = _docker_exec_interactive_cmd(project_metadata=project_metadata)
-    _copy_patched_genetuner(exec_prefix[-1])  # the prefix ends with the container name
-    cmd = exec_prefix + ["genetuner", project_ref, gene, "--webout"]
+    prefix = interactive_exec_prefix(project_metadata=project_metadata)
+    _copy_patched_genetuner(prefix[-1])  # the prefix ends with the container name
+    cmd = prefix + ["genetuner", project_ref, gene, "--webout"]
     process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout)
 
     session_id = str(uuid.uuid4())[:8]
@@ -673,12 +665,14 @@ def start_genetuner_session(
     return session_id, session.last_json
 
 def get_genetuner_session(session_id: str) -> GeneTunerSession:
+    """Session by id (KeyError if unknown)."""
     session = _GENETUNER_SESSIONS.get(session_id)
     if session is None:
         raise KeyError(f"Unknown GeneTuner session: {session_id}")
     return session
 
 def send_genetuner_action(session_id: str, action_input: str, *, timeout_s: Optional[int] = None) -> str:
+    """Send a command to GeneTuner and return its JSON answer."""
     settings = get_settings()
     timeout = timeout_s or max(settings.default_run_timeout_s, 20)
 
@@ -710,6 +704,7 @@ def send_genetuner_action(session_id: str, action_input: str, *, timeout_s: Opti
     return session.last_json
 
 def stop_genetuner_session(session_id: str) -> None:
+    """Quit GeneTuner and forget the session."""
     session = _GENETUNER_SESSIONS.pop(session_id, None)
     if session is None:
         return
@@ -760,8 +755,8 @@ def start_bgmix_session(
     timeout = timeout_s or settings.default_run_timeout_s
 
     # BGmix is launched interactively and prompts for menu selection
-    exec_prefix = _docker_exec_interactive_cmd(project_metadata=project_metadata)
-    cmd = exec_prefix + ["bgmix"]
+    prefix = interactive_exec_prefix(project_metadata=project_metadata)
+    cmd = prefix + ["bgmix"]
     process = pexpect.spawn(cmd[0], cmd[1:], encoding="utf-8", timeout=timeout)
 
     session_id = str(uuid.uuid4())[:8]
@@ -770,7 +765,7 @@ def start_bgmix_session(
         project_name=project_name,
         gt_filename=gt_filename,
         process=process,
-        container_name=exec_prefix[-1],
+        container_name=prefix[-1],
     )
     _BGMIX_SESSIONS[session_id] = session
     session.last_activity_at = time.time()
@@ -821,40 +816,6 @@ def get_bgmix_session(session_id: str) -> BgmixSession:
     if session is None:
         raise KeyError(f"Unknown BGmix session: {session_id}")
     return session
-
-
-def send_bgmix_action(session_id: str, action_input: str, *, timeout_s: Optional[int] = None) -> str:
-    """
-    Send an action to an active BGmix session (e.g., answer interactive prompts).
-    
-    Returns:
-        Updated transcript
-    """
-    settings = get_settings()
-    timeout = timeout_s or settings.default_run_timeout_s
-
-    session = get_bgmix_session(session_id)
-    process = session.process
-    process.timeout = timeout
-
-    try:
-        process.sendline(action_input)
-        
-        # Wait for various possible response patterns
-        try:
-            process.expect([r"Done", r"Continue\? \(y/n\)", r"Please, choose", pexpect.TIMEOUT], timeout=timeout)
-        except pexpect.TIMEOUT:
-            pass
-        
-        _append_bgmix_output(session)
-
-    except pexpect.EOF as e:
-        raise RuntimeError(
-            "BGmix process ended unexpectedly.\n\n"
-            f"Captured output:\n{session.transcript[-4000:]}"
-        ) from e
-
-    return session.transcript
 
 
 def refresh_bgmix_session_output(session_id: str, timeout_s: float = 0.5) -> str:

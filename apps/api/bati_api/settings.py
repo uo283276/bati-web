@@ -3,20 +3,16 @@ Application settings.
 
 Purpose
 -------
-Centralize all configurable values used by the backend so that paths,
-Docker image names, and execution defaults are not duplicated across modules.
+Read every configurable value from environment variables in one place:
+folders (``WORKSPACE_DIR``, ``PROJECTS_DIR``, ``DATA_1..5``), the BATI image
+and platform, the tools' user (``BATI_USER``) and timeouts. See the
+"Configuration" table in README.md.
 
 Why this file exists
 --------------------
-Without a single source of truth, the application becomes fragile:
-different modules start building their own absolute paths, Docker image names,
-or timeout defaults. That quickly leads to hard-to-debug inconsistencies.
-
-- Fixed BATI projects-info directory
-- Default browse/workspace directory
-- BATI Docker image
-- Optional Docker platform
-- Default timeout values
+Without a single source of truth, modules start building their own paths,
+image names or timeouts. ``get_settings()`` reads the environment on every
+call, so tests can patch ``os.environ``.
 """
 
 from __future__ import annotations
@@ -44,6 +40,7 @@ def _config_path(path: str, *, default: str | None = None) -> str:
 
 @dataclass(frozen=True)
 class Settings:
+    """All configuration values (see the module docstring and README)."""
     workspace_dir: str
     projects_dir: str
     projects_host_dir: str | None
@@ -62,6 +59,7 @@ class Settings:
 
 
 def get_settings() -> Settings:
+    """Read the configuration from the environment (cheap; call it when needed)."""
     workspace_dir = os.path.abspath(os.getenv("WORKSPACE_DIR", str(DEFAULT_WORKSPACE_DIR)))
     projects_dir = os.path.abspath(os.getenv("PROJECTS_DIR", os.getenv("BATI_PROJECTS_DIR", str(DEFAULT_PROJECTS_DIR))))
     projects_host_dir = os.getenv("PROJECTS_HOST_DIR") or None

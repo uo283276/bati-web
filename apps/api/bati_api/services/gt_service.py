@@ -1,6 +1,23 @@
+"""
+``.gt`` file service.
+
+Purpose
+-------
+Read a project's BATI ``.gt`` file (``key=value`` lines: ``ppath``,
+``tbnpath``, ``npath``, ``dbpath``, ``basepath``, extensions) and resolve its
+folders to paths this process can open.
+
+Why this file exists
+--------------------
+The ``.gt`` paths are relative to the project's workspace root and may go
+through external-folder links; every service that needs "the results folder"
+or "the tbn folder" asks here instead of resolving it again.
+"""
+
 import os
-from .project_service import get_project_gt_path, get_project_metadata
-from .workspace_service import resolve_path
+from .project_registry import get_project_gt_path
+from .project_service import get_project_metadata
+from ..infrastructure.paths import resolve_path
 
 
 def read_gt(project_name: str) -> dict[str, str]:
@@ -37,20 +54,12 @@ def _get_workspace_root(project_name: str) -> str | None:
 
 
 def get_tbn_dir(project_name: str) -> str:
+    """The project's ``.tbn`` folder (``tbnpath``), as a path this process can open."""
     gt = read_gt(project_name)
     return resolve_path(gt["tbnpath"], workspace_root=_get_workspace_root(project_name))
 
 
-def get_prots_dir(project_name: str) -> str:
-    gt = read_gt(project_name)
-    return resolve_path(gt["ppath"], workspace_root=_get_workspace_root(project_name))
-
-
-def get_db_path(project_name: str) -> str:
-    gt = read_gt(project_name)
-    return resolve_path(gt["dbpath"], workspace_root=_get_workspace_root(project_name))
-
-
-def get_basepath_dir(project_name: str) -> str:
+def get_results_dir(project_name: str) -> str:
+    """The project's results folder (``basepath``), as a path this process can open."""
     gt = read_gt(project_name)
     return resolve_path(gt["basepath"], workspace_root=_get_workspace_root(project_name))

@@ -6,16 +6,16 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from apps.api.bati_api.routes.local_fs import list_directory
-from apps.api.bati_api.services.host_mounts import browse_roots
-from apps.api.bati_api.services.workspace_service import (
+from apps.api.bati_api.services.file_browser_service import list_directory
+from apps.api.bati_api.infrastructure.host_mounts import browse_roots
+from apps.api.bati_api.infrastructure.paths import (
     bind_mount_spec,
     to_container_accessible_path,
     to_user_visible_path,
 )
 
-INSPECT = "apps.api.bati_api.services.host_mounts._inspect_self_mounts"
-IN_DOCKER = "apps.api.bati_api.services.workspace_service.running_in_docker"
+INSPECT = "apps.api.bati_api.infrastructure.host_mounts._inspect_self_mounts"
+IN_DOCKER = "apps.api.bati_api.infrastructure.paths.running_in_docker"
 
 BASE_ENV = {
     "WORKSPACE_DIR": "/data",

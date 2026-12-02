@@ -1,3 +1,32 @@
+"""
+Workflow state service (``<project>.state.json``).
+
+Purpose
+-------
+Record what has happened to each gene in the web workflow: accepted in
+BSniffer (with combination, score and hits), skipped, no hits, GeneTuner
+started / draft / completed, and the BGmix run status.
+
+Why this file exists
+--------------------
+BATI itself keeps its results as files; the web UI needs a little more (what
+is pending, drafts, which hits are already used by another gene). This
+module owns that JSON file and its format.
+
+Storage format
+--------------
+Paths are stored like in the ``.gt`` file (``results/geneA/geneA.xml``) and
+resolved when read, so the file works in local mode and in Docker. Files
+written by older versions with absolute paths are converted on use.
+
+Main entry points
+-----------------
+``get_project_state``, ``record_bsniffer_acceptance``, ``mark_gene_skipped``,
+``mark_gene_no_hits``, ``get_all_bsniffer_genes``, ``mark_genetuner_*``,
+``save_genetuner_draft``, ``mark_bgmix_started``, ``record_bgmix_completion``,
+``get_bgmix_state``, ``annotate_tbn_used_hits``.
+"""
+
 from __future__ import annotations
 
 import json
@@ -8,8 +37,10 @@ import time
 from typing import Any
 
 from .gt_service import read_gt
-from .project_service import get_project_metadata, get_project_state_file_path, validate_project_name
-from .workspace_service import resolve_path, to_container_accessible_path
+from .project_service import get_project_metadata
+from .project_registry import get_project_state_file_path
+from .validation import validate_project_name
+from ..infrastructure.paths import resolve_path, to_container_accessible_path
 
 
 # -----------------------------
@@ -161,6 +192,7 @@ def _write_project_state(project_name: str, data: dict[str, Any]) -> None:
 # -----------------------------
 
 def get_project_state(project_name: str) -> dict[str, Any]:
+    """The whole workflow state, with paths resolved for this process."""
     return _read_project_state(project_name)
 
 
@@ -228,6 +260,7 @@ def record_bsniffer_acceptance(
 
 
 def mark_gene_skipped(project_name: str, gene_name: str) -> None:
+    """Record that the user passed on a gene in BSniffer."""
     data = _ensure_project_state(project_name)
 
     data.setdefault("genes", {})
@@ -244,6 +277,7 @@ def mark_gene_skipped(project_name: str, gene_name: str) -> None:
 
 
 def mark_gene_no_hits(project_name: str, gene_name: str) -> None:
+    """Record that BSniffer found no hits for a gene."""
     data = _ensure_project_state(project_name)
 
     data.setdefault("genes", {})
@@ -291,14 +325,6 @@ def get_all_bsniffer_genes(project_name: str) -> list[dict[str, Any]]:
     return gene_list
 
 
-def list_genes_ready_for_genetuner(project_name: str) -> list[str]:
-    data = _ensure_project_state(project_name)
-
-    genes = data.get("genes", {})
-    return [
-        g for g, v in genes.items()
-        if v.get("ready_for_genetuner")
-    ]
 def save_genetuner_draft(project_name: str, gene_name: str, draft_state: dict[str, Any]) -> None:
     """Persist a GeneTuner draft so the user can resume later."""
     data = _ensure_project_state(project_name)
@@ -310,15 +336,6 @@ def save_genetuner_draft(project_name: str, gene_name: str, draft_state: dict[st
 
     gene["genetuner_draft"] = draft_state
     _write_project_state(project_name, data)
-
-
-def clear_genetuner_draft(project_name: str, gene_name: str) -> None:
-    """Remove the draft after marking the gene as complete."""
-    data = _ensure_project_state(project_name)
-    gene = data.get("genes", {}).get(gene_name)
-    if gene and isinstance(gene, dict):
-        gene.pop("genetuner_draft", None)
-        _write_project_state(project_name, data)
 
 
 # ---------------------------------

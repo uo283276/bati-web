@@ -1,16 +1,38 @@
+"""
+File browser service.
+
+Purpose
+-------
+List folders for the "Browse..." dialog of the new-project form, limited to
+the host folders shared with BATI Web.
+
+Why this file exists
+--------------------
+The browser works with host paths (what the user sees and stores) while
+reading the disk through the paths visible to this process; in Docker those
+differ. Keeping that translation here leaves the HTTP route trivial.
+
+Main entry point
+----------------
+``list_directory(path)``: with no path and several shared folders, a virtual
+listing of those folders; otherwise the folder's entries, directories first.
+
+Errors: ``PermissionError`` outside the shared folders or when the folder
+cannot be read, ``FileNotFoundError`` if it does not exist,
+``NotADirectoryError`` for files.
+"""
+
+from __future__ import annotations
+
 import os
 
-from fastapi import APIRouter, HTTPException, Query
-
-from ..settings import get_settings
-from ..services.host_mounts import browse_roots
-from ..services.workspace_service import (
+from ..infrastructure.host_mounts import browse_roots
+from ..infrastructure.paths import (
     normalize_path,
     to_container_accessible_path,
     to_user_visible_path,
 )
-
-router = APIRouter()
+from ..settings import get_settings
 
 
 def _is_relative_to(path: str, root: str) -> bool:
@@ -23,7 +45,7 @@ def _is_relative_to(path: str, root: str) -> bool:
 
 def _browse_roots() -> list[str]:
     """
-    Folders (as seen inside bati-web) that the file browser may show.
+    Folders (as seen by this process) that the file browser may show.
 
     In Docker these are the host folders shared with BATI Web (DATA_1..DATA_5
     or the legacy single HOST_WORKSPACE); when running locally it is
@@ -48,9 +70,8 @@ def _roots_listing(roots: list[str]) -> dict:
     }
 
 
-@router.get("/list")
-def list_directory(path: str | None = Query(None, description="Path to browse")):
-    """List a browsable host/container directory without mounting it into BATI."""
+def list_directory(path: str | None) -> dict:
+    """Return the listing of ``path`` (a host path) for the browse dialog."""
     roots = _browse_roots()
 
     if not path:
@@ -62,51 +83,43 @@ def list_directory(path: str | None = Query(None, description="Path to browse"))
     root = next((r for r in roots if _is_relative_to(path, r)), None)
 
     if root is None:
-        raise HTTPException(status_code=403, detail="Cannot browse outside the folders shared with BATI Web")
-
+        raise PermissionError("Cannot browse outside the folders shared with BATI Web")
     if not os.path.exists(path):
-        raise HTTPException(status_code=404, detail="Path does not exist")
+        raise FileNotFoundError("Path does not exist")
     if not os.path.isdir(path):
-        raise HTTPException(status_code=400, detail="Path is not a directory")
+        raise NotADirectoryError("Path is not a directory")
 
-    items = []
     try:
         entries = os.listdir(path)
-    except PermissionError:
-        raise HTTPException(status_code=403, detail="Permission denied to browse this directory")
+    except PermissionError as exc:
+        raise PermissionError("Permission denied to browse this directory") from exc
 
+    items = []
     for entry in entries:
-        # Hide hidden files
-        if entry.startswith('.'):
+        if entry.startswith("."):  # hidden files
             continue
-
         full_path = os.path.join(path, entry)
-        visible_path = to_user_visible_path(full_path)
         is_dir = os.path.isdir(full_path)
-        rel_path = normalize_path(full_path, is_dir=is_dir)
-
         items.append({
             "name": entry,
-            "path": visible_path,
-            "rel_path": rel_path,
-            "is_dir": is_dir
+            "path": to_user_visible_path(full_path),
+            "rel_path": normalize_path(full_path, is_dir=is_dir),
+            "is_dir": is_dir,
         })
 
-    # Sort: directories first, then alphabetically
+    # Directories first, then alphabetically.
     items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
 
-    visible_path = to_user_visible_path(path)
-    parent_dir = os.path.dirname(path)
     if path == root:
         # At a shared folder's top: go back to the list of shared folders, if any.
-        visible_parent = "" if len(roots) > 1 else None
+        parent = "" if len(roots) > 1 else None
     else:
-        visible_parent = to_user_visible_path(parent_dir)
+        parent = to_user_visible_path(os.path.dirname(path))
 
     return {
-        "current_path": visible_path,
+        "current_path": to_user_visible_path(path),
         "current_rel_path": normalize_path(path, is_dir=True),
-        "parent_path": visible_parent,
+        "parent_path": parent,
         "items": items,
         "is_in_workspace": True,
     }

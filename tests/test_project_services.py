@@ -7,15 +7,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from fastapi import HTTPException
 
-from apps.api.bati_api.services.container_service import _external_mount_destination
-from apps.api.bati_api.routes.local_fs import list_directory
-from apps.api.bati_api.routes.bgmix import (
-    _copy_bgmix_output_from_container,
-    _copy_bgmix_output_to_results,
-    _find_blast_summary_path,
-    _join_wrapped_blast_headers,
+from apps.api.bati_api.infrastructure.docker_containers import _external_mount_destination
+from apps.api.bati_api.services.file_browser_service import list_directory
+from apps.api.bati_api.services.bgmix_service import (
+    copy_bgmix_output_from_container as _copy_bgmix_output_from_container,
+    copy_bgmix_output_to_results as _copy_bgmix_output_to_results,
+    find_blast_summary_path as _find_blast_summary_path,
+    join_wrapped_blast_headers as _join_wrapped_blast_headers,
 )
 from apps.api.bati_api.services.gt_service import get_tbn_dir, read_gt
 from apps.api.bati_api.services.project_service import (
@@ -24,13 +23,15 @@ from apps.api.bati_api.services.project_service import (
     create_gt_project,
     delete_project_note,
     get_project_metadata,
+    list_project_notes,
+)
+from apps.api.bati_api.services.project_registry import (
     get_project_gt_path,
     get_project_registry_path,
-    list_project_notes,
     list_gt_projects,
-    rename_project_gene,
-    run_project_summary,
 )
+from apps.api.bati_api.services.gene_service import rename_project_gene
+from apps.api.bati_api.services.summary_service import run_project_summary
 from apps.api.bati_api.services.project_state_service import (
     get_all_bsniffer_genes,
     get_project_state_path,
@@ -39,9 +40,9 @@ from apps.api.bati_api.services.project_state_service import (
 )
 from apps.api.bati_api.services.run_service import log_project_error
 from apps.api.bati_api.services.useful_links_service import add_useful_link, list_useful_links
-from apps.api.bati_api.services.workspace_service import (
+from apps.api.bati_api.infrastructure.paths import (
+    bind_mount_spec,
     to_container_accessible_path,
-    to_docker_host_path,
     to_user_visible_path,
 )
 
@@ -293,7 +294,7 @@ class ProjectServiceTests(unittest.TestCase):
                 r"C:\Users\maria\BATI-data\inputs",
             )
             self.assertEqual(
-                to_docker_host_path("/bati-projects/demo.gt"),
+                bind_mount_spec("/bati-projects/demo.gt")[1],
                 r"C:\Users\maria\BATI-projects\demo.gt",
             )
 
@@ -316,11 +317,11 @@ class ProjectServiceTests(unittest.TestCase):
                 "/Users/maria/Documents/BATI-data/inputs",
             )
             self.assertEqual(
-                to_docker_host_path("/bati-projects/demo.gt"),
+                bind_mount_spec("/bati-projects/demo.gt")[1],
                 "/Users/maria/BATI/bati-projects/demo.gt",
             )
             self.assertEqual(
-                to_docker_host_path("/host-workspace/Documents/BATI-data/ref.fa"),
+                bind_mount_spec("/host-workspace/Documents/BATI-data/ref.fa")[1],
                 "/Users/maria/Documents/BATI-data/ref.fa",
             )
 
@@ -388,9 +389,8 @@ class ProjectServiceTests(unittest.TestCase):
             self.assertEqual(child_listing["current_path"], r"C:\Users\maria\BATI-data\inputs")
             self.assertEqual(child_listing["parent_path"], r"C:\Users\maria\BATI-data")
 
-            with self.assertRaises(HTTPException) as raised:
+            with self.assertRaises(PermissionError):
                 list_directory("/")
-            self.assertEqual(raised.exception.status_code, 403)
 
     @unittest.skipUnless(hasattr(os, "symlink"), "symlinks are not supported on this platform")
     def test_project_creation_tracks_workspace_symlink_targets_as_external_mounts(self) -> None:
@@ -618,7 +618,7 @@ class ProjectServiceTests(unittest.TestCase):
         self.assertNotIn("P_reticulata-male-v2, \nwhole genome shotgun sequence", normalized)
 
     @patch("subprocess.run")
-    @patch("apps.api.bati_api.services.bati_runner._docker_exec_base_cmd")
+    @patch("apps.api.bati_api.services.summary_service.exec_prefix")
     def test_run_project_summary_moves_summary_txt_to_results_folder(
         self,
         docker_exec_base_cmd,
@@ -640,7 +640,7 @@ class ProjectServiceTests(unittest.TestCase):
         self.assertNotIn("cd /home/test/workspace/results", shell_command)
 
     @patch("subprocess.run")
-    @patch("apps.api.bati_api.services.bati_runner._docker_exec_base_cmd")
+    @patch("apps.api.bati_api.services.summary_service.exec_prefix")
     def test_run_project_summary_errors_when_summary_txt_is_missing(
         self,
         docker_exec_base_cmd,

@@ -1,0 +1,291 @@
+"""
+BGmix service.
+
+Purpose
+-------
+Run BGmix for a project in the background and collect its result,
+``blast_summary.html``, into the project's results folder.
+
+Why this file exists
+--------------------
+BGmix is interactive and slow, so the web request only starts it and the page
+then polls for output. Around the run there are BATI-specific details that do
+not belong in the HTTP layer:
+
+- BLAST may wrap long subject headers over two lines in ``.tbn`` files, while
+  GeneTuner stores them on one; the headers are joined first so BGmix can
+  match exons to contigs (``normalize_bgmix_tbn_headers``);
+- BGmix writes ``blast_summary.html`` into its working directory; the newest
+  copy is found (or copied out of the container) and stored in ``results/``.
+
+Main entry points
+-----------------
+``start_bgmix_job``, ``get_bgmix_job_output``, ``read_bgmix_result``,
+``find_blast_summary_path``.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import threading
+import time
+from typing import Any
+
+from ..infrastructure.docker_containers import container_file_mtime, copy_from_container
+from ..infrastructure.paths import to_container_accessible_path
+from .bati_runner import get_bgmix_session, refresh_bgmix_session_output, start_bgmix_session
+from .gt_service import get_results_dir, get_tbn_dir
+from .project_service import get_project_metadata, load_project_metadata
+from .project_state_service import mark_bgmix_started, record_bgmix_completion
+from .run_service import log_project_error
+
+SUMMARY_FILENAME = "blast_summary.html"
+_CONTAINER_SUMMARY_PATH = f"/home/test/workspace/{SUMMARY_FILENAME}"
+
+# Running and finished jobs, by BGmix session id. In memory: a restart of
+# BATI Web forgets them, but results stay on disk.
+_bgmix_jobs: dict[str, dict[str, Any]] = {}
+
+
+# ── .tbn header normalisation ────────────────────────────────────────────────
+
+def join_wrapped_blast_headers(text: str) -> str:
+    """Join BLAST subject headers that were wrapped over several lines."""
+    lines = text.splitlines()
+    output: list[str] = []
+    changed = False
+    index = 0
+
+    while index < len(lines):
+        line = lines[index]
+        if line.startswith(">") and index + 1 < len(lines):
+            continuation_index = index + 1
+            continuation: list[str] = []
+
+            while continuation_index < len(lines):
+                next_line = lines[continuation_index]
+                if next_line.startswith("Length="):
+                    break
+                if next_line.startswith(">") or next_line.startswith(" Score") or not next_line.strip():
+                    continuation = []
+                    break
+                continuation.append(next_line.strip())
+                continuation_index += 1
+
+            if continuation and continuation_index < len(lines) and lines[continuation_index].startswith("Length="):
+                header = " ".join([line[1:].rstrip(), *continuation]).strip()
+                output.append(f">{header}")
+                changed = True
+                index = continuation_index
+                continue
+
+        output.append(line)
+        index += 1
+
+    if not changed:
+        return text
+
+    trailing_newline = "\n" if text.endswith(("\n", "\r")) else ""
+    return "\n".join(output) + trailing_newline
+
+
+def normalize_bgmix_tbn_headers(project_name: str) -> int:
+    """
+    Join wrapped BLAST subject headers in the project's ``.tbn`` files.
+
+    BGmix compares the TBLASTN chromosome header with GeneTuner's XML
+    chromosome text. BLAST may wrap long headers over two lines, while
+    GeneTuner stores the full header in one XML value; joining the wrapped
+    header lets BGmix's own exon placement logic see the same key.
+    Returns the number of files changed.
+    """
+    tbn_dir = get_tbn_dir(project_name)
+    if not os.path.isdir(tbn_dir):
+        return 0
+
+    changed_files = 0
+    for filename in os.listdir(tbn_dir):
+        path = os.path.join(tbn_dir, filename)
+        if not filename.endswith(".tbn") or not os.path.isfile(path):
+            continue
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            original = f.read()
+        normalized = join_wrapped_blast_headers(original)
+        if normalized != original:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(normalized)
+            changed_files += 1
+    return changed_files
+
+
+# ── where the summary ends up ────────────────────────────────────────────────
+
+def _results_dir_or_none(project_name: str) -> str | None:
+    try:
+        return get_results_dir(project_name)
+    except Exception as exc:
+        log_project_error(project_name, context="bgmix.results_dir", error=exc)
+        return None
+
+
+def find_blast_summary_path(project_name: str, *, started_at: float | None = None) -> str | None:
+    """
+    Find the ``blast_summary.html`` generated by BGmix for this project.
+
+    Looks in the results folder first, then in the project's workspace root
+    (where BGmix itself writes). With ``started_at``, only files written by
+    this run count. Never falls back to the global workspace: that could pick
+    up a stale summary from another project.
+    """
+    def is_fresh(path: str) -> bool:
+        if not os.path.exists(path):
+            return False
+        return started_at is None or os.path.getmtime(path) >= started_at - 1
+
+    results_dir = _results_dir_or_none(project_name)
+    if results_dir:
+        results_summary = os.path.join(results_dir, SUMMARY_FILENAME)
+        if is_fresh(results_summary):
+            return results_summary
+
+    try:
+        project_root = get_project_metadata(project_name).get("workspace_root")
+    except Exception as exc:
+        log_project_error(project_name, context="bgmix.load_metadata_for_search", error=exc)
+        project_root = None
+
+    if isinstance(project_root, str) and project_root:
+        root = os.path.abspath(to_container_accessible_path(project_root))
+        if os.path.isdir(root):
+            for candidate in (
+                os.path.join(root, SUMMARY_FILENAME),
+                os.path.join(root, "results", SUMMARY_FILENAME),
+                os.path.join(root, "projects", project_name, SUMMARY_FILENAME),
+            ):
+                if is_fresh(candidate):
+                    return candidate
+    return None
+
+
+def copy_bgmix_output_to_results(project_name: str, source_path: str | None) -> str | None:
+    """Copy a found summary into ``results/``; return where it is stored."""
+    if not source_path or not os.path.exists(source_path):
+        return None
+
+    results_dir = _results_dir_or_none(project_name)
+    if not results_dir:
+        return source_path
+
+    os.makedirs(results_dir, exist_ok=True)
+    dest = os.path.join(results_dir, SUMMARY_FILENAME)
+    if os.path.abspath(source_path) != os.path.abspath(dest):
+        shutil.copy2(source_path, dest)
+    return dest
+
+
+def copy_bgmix_output_from_container(
+    project_name: str,
+    container_name: str,
+    *,
+    started_at: float | None = None,
+) -> str | None:
+    """Fallback: copy the summary out of the container's working directory."""
+    results_dir = _results_dir_or_none(project_name)
+    if not results_dir:
+        return None
+
+    mtime = container_file_mtime(container_name, _CONTAINER_SUMMARY_PATH)
+    if mtime is None or (started_at is not None and mtime < started_at - 1):
+        return None
+
+    os.makedirs(results_dir, exist_ok=True)
+    dest = os.path.join(results_dir, SUMMARY_FILENAME)
+    copy_from_container(container_name, _CONTAINER_SUMMARY_PATH, dest)
+    return dest
+
+
+def read_bgmix_result(project_name: str) -> dict[str, str]:
+    """Return ``{"html", "path"}`` of the latest summary (FileNotFoundError if none)."""
+    summary_path = find_blast_summary_path(project_name)
+    if not summary_path or not os.path.exists(summary_path):
+        raise FileNotFoundError(f"{SUMMARY_FILENAME} not found")
+    with open(summary_path, "r", encoding="utf-8", errors="replace") as f:
+        return {"html": f.read(), "path": summary_path}
+
+
+# ── background job ───────────────────────────────────────────────────────────
+
+def _wait_for_bgmix(project_name: str, session_id: str) -> None:
+    """Thread body: wait for BGmix to exit, store the summary, record state."""
+    job = _bgmix_jobs[session_id]
+    started_at = time.time()
+    try:
+        mark_bgmix_started(project_name)
+        job["status"] = "running"
+
+        session = get_bgmix_session(session_id)
+        if session.process.isalive():
+            try:
+                session.process.wait()
+            except Exception:
+                pass
+        output = session.transcript
+
+        # Prefer the file BGmix wrote into the mounted project workspace;
+        # docker cp is only for images that write outside it.
+        summary_path = find_blast_summary_path(project_name, started_at=started_at)
+        if not summary_path:
+            summary_path = copy_bgmix_output_from_container(
+                project_name, session.container_name, started_at=started_at
+            )
+        stored = copy_bgmix_output_to_results(project_name, summary_path) or summary_path
+
+        record_bgmix_completion(
+            project_name, status="completed", summary_file_path=stored, stdout=output, stderr=""
+        )
+        job.update(status="completed", summary_path=stored, stdout=output)
+    except Exception as exc:
+        log_project_error(project_name, context="bgmix.background_run", error=exc)
+        try:
+            record_bgmix_completion(
+                project_name, status="error", summary_file_path=None, stdout="", stderr=str(exc)
+            )
+        except Exception as record_exc:
+            log_project_error(project_name, context="bgmix.record_error", error=record_exc)
+        job.update(status="error", stderr=str(exc))
+
+
+def start_bgmix_job(project_name: str, gt_filename: str) -> tuple[str, str]:
+    """Prepare the inputs, start BGmix and return ``(session_id, first output)``."""
+    normalize_bgmix_tbn_headers(project_name)
+    session_id, initial_transcript = start_bgmix_session(
+        project_name=project_name,
+        gt_filename=gt_filename,
+        project_metadata=load_project_metadata(project_name),
+    )
+    _bgmix_jobs[session_id] = {
+        "project_name": project_name,
+        "gt_filename": gt_filename,
+        "status": "starting",
+        "session_id": session_id,
+    }
+    threading.Thread(target=_wait_for_bgmix, args=(project_name, session_id), daemon=True).start()
+    return session_id, initial_transcript
+
+
+def get_bgmix_job_output(session_id: str, *, timeout_s: float = 0.5) -> dict[str, Any]:
+    """Live output and status of a job (KeyError if the job is unknown)."""
+    job = _bgmix_jobs[session_id]
+    try:
+        transcript = refresh_bgmix_session_output(session_id, timeout_s=timeout_s)
+    except KeyError:  # session already cleaned up
+        transcript = ""
+    status = job.get("status", "unknown")
+    return {
+        "session_id": session_id,
+        "transcript": transcript,
+        "status": status,
+        "complete": status in ("completed", "error"),
+        "summary_path": job.get("summary_path"),
+    }

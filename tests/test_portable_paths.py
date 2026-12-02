@@ -7,10 +7,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from apps.api.bati_api.services import project_service
-from apps.api.bati_api.services.project_service import (
-    ProjectCreateInput,
-    create_gt_project,
+from apps.api.bati_api.services import project_registry
+from apps.api.bati_api.services.project_service import ProjectCreateInput, create_gt_project
+from apps.api.bati_api.services.project_registry import (
     get_project_gt_path,
     get_project_record,
     get_project_registry_path,
@@ -48,7 +47,7 @@ class PortablePathTests(unittest.TestCase):
             },
         )
         self.env_patch.start()
-        project_service._REPAIRED_LINKS.clear()
+        project_registry._REPAIRED_LINKS.clear()
         create_gt_project(
             ProjectCreateInput(
                 project_name="demo",
@@ -134,7 +133,7 @@ class PortablePathTests(unittest.TestCase):
         # As left by the other mode (e.g. Docker's /data/2 seen from local mode).
         os.unlink(link)
         os.symlink("/data/2/genomes", link)
-        project_service._REPAIRED_LINKS.clear()
+        project_registry._REPAIRED_LINKS.clear()
 
         self.assertIsNotNone(get_project_record("demo"))
         self.assertEqual(os.readlink(link), str(self.external))

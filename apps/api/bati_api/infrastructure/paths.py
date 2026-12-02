@@ -1,24 +1,33 @@
 """
-Workspace service.
+Paths: where things are on disk and how BATI sees them.
 
 Purpose
 -------
-Provide a single place for:
-- resolving absolute workspace paths
-- creating the required folder structure
-- returning canonical locations for projects, runs and BATI working folders
-- managing symlinks to external folders for projects
+Translate between the path spellings used by BATI Web and create the
+project-owned links to external folders:
+
+- host path (what the user sees and what project files store);
+- path visible to this process (``/data/1/...`` inside the bati-web container);
+- path relative to a project's workspace root, as written in ``.gt`` files;
+- path inside a BATI tool container (``/home/test/workspace/...``).
 
 Why this file exists
 --------------------
-The workspace is the persistent backbone of the application.
-If path logic is scattered across routes or runner code, the application becomes
-dependent on the current working directory and difficult to evolve safely.
+Every place that reads a user file or prepares a BATI command needs one of
+these translations. Keeping them together (on top of the mount table in
+``host_mounts``) avoids subtle Docker/Windows path bugs.
 
-Design note
------------
-The workspace service now supports per-project workspace roots selected by users.
-Each project stores its own root and tracks external folder mounts via symlinks.
+Main entry points
+-----------------
+- ``ensure_workspace_structure`` / ``get_workspace_paths``: default workspace
+  and the projects folder;
+- ``to_container_accessible_path`` / ``to_user_visible_path``: host ↔ this process;
+- ``bind_mount_spec``: what to hand to ``docker run --mount`` for a folder;
+- ``normalize_path_for_project``: turn a user-selected path into a ``.gt``
+  path, linking folders outside the workspace root (genomes in another
+  ``DATA_n``) into ``projects/<name>/<folder>_<id>``;
+- ``resolve_path``: ``.gt`` path → path this process can open;
+- ``to_container_path``: ``.gt`` path → path inside a BATI container.
 """
 
 from __future__ import annotations
@@ -41,6 +50,7 @@ from .host_mounts import (
 
 @dataclass(frozen=True)
 class WorkspacePaths:
+    """Default workspace folder and the projects folder, as seen by this process."""
     root: str
     projects: str
 
@@ -74,14 +84,6 @@ def _join_path(root: str, rel_path: str) -> str:
     if _is_windows_path(root):
         return ntpath.normpath(ntpath.join(root, rel_path))
     return os.path.abspath(os.path.join(root, rel_path))
-
-
-def _is_relative_to(path: str, root: str) -> tuple[bool, str]:
-    try:
-        rel = _relpath(path, root)
-    except ValueError:
-        return False, ".."
-    return rel == "." or not rel.startswith(".."), rel
 
 
 def external_link_id(path: str) -> str:
@@ -125,6 +127,7 @@ def create_symlink_in_project(
 
 
 def get_workspace_paths() -> WorkspacePaths:
+    """Return the workspace and projects folders from settings."""
     s = get_settings()
     root = os.path.abspath(s.workspace_dir)
 
@@ -135,21 +138,10 @@ def get_workspace_paths() -> WorkspacePaths:
 
 
 def ensure_workspace_structure() -> WorkspacePaths:
+    """Like ``get_workspace_paths`` but creates the folders if missing."""
     paths = get_workspace_paths()
     os.makedirs(paths.projects, exist_ok=True)
     return paths
-
-
-def to_docker_host_path(path: str) -> str:
-    """
-    Translate a path visible inside bati-web to the Docker daemon's bind source.
-
-    Outside Docker (no mount table) this is the identity.
-    """
-    mount, rel = find_by_container_path(path)
-    if mount is not None and not mount.is_volume:
-        return join_path(mount.bind_source, rel)
-    return _norm_config_path(path)
 
 
 def bind_mount_spec(path: str) -> tuple[str, str]:
