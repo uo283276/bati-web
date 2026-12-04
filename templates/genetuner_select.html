@@ -11,19 +11,29 @@
                 <li>
                     <div class="flex items-center">
                         <svg class="w-4 h-4 mx-1" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd"></path></svg>
-                        <span class="font-medium text-slate-900">{{ project_name }}</span>
+                        <span class="font-medium text-slate-900">{{ display_name }}</span>
                     </div>
                 </li>
             </ol>
         </nav>
         <h1 class="text-2xl font-bold text-slate-900">Select Gene for GeneTuner</h1>
-        <p class="text-slate-500 mt-2">Multiple genes are ready for exon editing. Please choose one to continue.</p>
+        <p class="text-slate-500 mt-2">
+            {% if sections|length > 1 %}Genes accepted in BSniffer and not finished yet, in every genome of the project.
+            {% else %}Multiple genes are ready for exon editing. Please choose one to continue.{% endif %}
+        </p>
     </div>
 
+    {% for section in sections %}
+    {% if section.label %}
+    <h2 class="mt-6 mb-2 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide {% if section.current %}text-blue-700{% else %}text-slate-500{% endif %}">
+        Genome {{ section.label }}
+        {% if section.current %}<span class="text-[10px] font-semibold normal-case px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200">current</span>{% endif %}
+    </h2>
+    {% endif %}
     <div class="bg-panel border border-line rounded-2xl shadow-soft overflow-hidden">
         <div class="divide-y divide-line">
-            {% for gene in genes %}
-            <a href="/projects/{{ gt_filename }}/genetuner/auto?gene={{ gene.name }}" 
+            {% for gene in section.genes %}
+            <a href="/projects/{{ section.gt_filename }}/genetuner/auto?gene={{ gene.name }}" 
                class="flex items-center justify-between p-6 hover:bg-slate-50 transition-colors group">
                 <div class="flex items-center gap-4">
                     <div class="w-10 h-10 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-600">
@@ -56,9 +66,12 @@
                     </svg>
                 </div>
             </a>
+            {% else %}
+            <p class="p-6 text-sm text-slate-500 italic">No genes ready in this genome.</p>
             {% endfor %}
         </div>
     </div>
+    {% endfor %}
 
     <div class="mt-8 flex justify-center">
         <a href="/" class="text-sm font-medium text-slate-400 hover:text-slate-600">

@@ -3,39 +3,24 @@
 {% block title %}BATI Web - Home{% endblock %}
 
 {% block content %}
-<div class="space-y-6">
-  <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
-    <div class="flex items-start justify-between gap-4">
-      <div>
-        <h2 class="text-lg font-semibold">Projects</h2>
-        <p class="mt-1 text-sm text-muted">
-          Manual annotation projects. You can create new ones and see your existing projects below.
-        </p>
-      </div>
-      <a href="/projects/new"
-        class="inline-flex items-center rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
-        Create project
-      </a>
-    </div>
-  </div>
-
-  <div class="rounded-2xl border border-line bg-panel shadow-soft overflow-hidden">
-    <div class="border-b border-line px-6 py-4">
-      <h3 class="text-base font-semibold">Available projects</h3>
-    </div>
-
-    {% if projects %}
-    <div class="divide-y divide-line">
-      {% for p in projects %}
+{# One BATI project: a single-genome project, or one genome of a multi-genome
+   project (then p.genome is its label). idx makes element ids unique. #}
+{% macro project_card(p, idx) %}
       <div class="px-6 py-4 flex flex-col gap-3 transition-colors hover:bg-slate-50/50">
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div class="flex-1">
             <div class="flex items-center gap-2">
+              {% if p.genome %}
+              <h4 class="font-semibold text-base whitespace-nowrap">Genome <span class="text-slate-900">{{ p.genome }}</span></h4>
+              <p class="text-[10px] font-medium px-2 py-0.5 rounded-full bg-slate-50 text-slate-500 border border-slate-200"
+                title="BATI project file">{{ p.filename }}</p>
+              {% else %}
               <h4 class="font-semibold text-lg">{{ p.name }}</h4>
               <p
                 class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
                 {{ p.filename }}
               </p>
+              {% endif %}
             </div>
 
             {% set prog = p.progress %}
@@ -73,11 +58,12 @@
           </div>
 
           <div class="relative z-10 flex flex-wrap items-center gap-2 shrink-0">
-            <button id="btn-tbex-{{loop.index}}" type="button" onclick="loadTbex('{{ p.filename }}', {{loop.index}})"
+            <button id="btn-tbex-{{ idx }}" type="button" onclick="loadTbex('{{ p.filename }}', {{ idx }})"
+              data-tbex-project="{{ p.filename }}" data-tbex-index="{{ idx }}"{% if p.tbex_running %} data-tbex-running="1"{% endif %}
               class="flex items-center rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50 shadow-sm transition-all focus:ring-2 focus:ring-slate-200">
               TBEX load
             </button>
-            <div id="status-tbex-{{loop.index}}" class="hidden text-xs text-slate-400 italic animate-pulse">Running
+            <div id="status-tbex-{{ idx }}" class="hidden text-xs text-slate-400 italic animate-pulse">Running
               TBEX...</div>
 
             <button type="button" onclick="window.location.href='/projects/{{ p.filename }}/bsniffer-load';"
@@ -96,8 +82,8 @@
             </a>
 
             <div class="flex items-center gap-1">
-              <button id="btn-summary-{{loop.index}}" type="button"
-                onclick="window.runSummary('{{ p.filename }}', {{ loop.index }})"
+              <button id="btn-summary-{{ idx }}" type="button"
+                onclick="window.runSummary('{{ p.filename }}', {{ idx }})"
                 class="rounded-lg border border-line bg-indigo-50 text-indigo-700 px-3 py-2 text-sm font-medium hover:bg-indigo-100 shadow-sm transition-all focus:ring-2 focus:ring-indigo-200">
                 {% if p.summary_completed %}Update summary{% else %}Create summary{% endif %}
               </button>
@@ -114,9 +100,9 @@
               {% endif %}
             </div>
             <button type="button"
-              data-project-toggle="{{ p.name }}" data-details-id="details-{{loop.index}}" data-icon-id="icon-{{loop.index}}"
+              data-project-toggle="{{ p.name }}" data-details-id="details-{{ idx }}" data-icon-id="icon-{{ idx }}"
               class="p-2 border border-line bg-white/50 text-slate-400 hover:text-slate-600 rounded-lg transition-transform hover:bg-slate-50">
-              <svg id="icon-{{loop.index}}" xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 transition-transform"
+              <svg id="icon-{{ idx }}" xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 transition-transform"
                 fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
               </svg>
@@ -125,14 +111,14 @@
         </div>
 
         <!-- Expanded Details Grid -->
-        <div id="details-{{loop.index}}" class="mt-4 pt-4 border-t border-line hidden">
+        <div id="details-{{ idx }}" class="mt-4 pt-4 border-t border-line hidden">
           <div class="mb-4 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
             <div class="flex items-center justify-between gap-3">
               <h5 class="text-sm font-semibold text-slate-800">Project Notes</h5>
               <span class="text-[10px] uppercase tracking-wide font-bold text-slate-500">{{ p.notes|length }} notes</span>
             </div>
 
-            <div id="notes-list-{{loop.index}}" class="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <div id="notes-list-{{ idx }}" class="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {% for note in p.notes %}
               <div class="rounded-md border border-slate-200 bg-stone-50 p-2.5 shadow-sm">
                 <p class="whitespace-pre-wrap text-xs leading-snug text-slate-700">{{ note.text }}</p>
@@ -150,8 +136,8 @@
             <p class="mt-2 text-xs italic text-slate-500">No notes yet.</p>
             {% endif %}
 
-            <form class="mt-2 flex flex-col gap-2 sm:flex-row" onsubmit="addProjectNote(event, '{{ p.name }}', {{ loop.index }})">
-              <textarea id="note-input-{{loop.index}}" rows="2" maxlength="1000"
+            <form class="mt-2 flex flex-col gap-2 sm:flex-row" onsubmit="addProjectNote(event, '{{ p.name }}', {{ idx }})">
+              <textarea id="note-input-{{ idx }}" rows="2" maxlength="1000"
                 placeholder="Write a small project note..."
                 class="min-h-[42px] flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 placeholder:text-slate-400 outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-200"></textarea>
               <button type="submit"
@@ -262,6 +248,103 @@
           {% endif %}
         </div>
       </div>
+{% endmacro %}
+
+<div class="space-y-6">
+  <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
+    <div class="flex items-start justify-between gap-4">
+      <div>
+        <h2 class="text-lg font-semibold">Projects</h2>
+        <p class="mt-1 text-sm text-muted">
+          Manual annotation projects. You can create new ones and see your existing projects below.
+        </p>
+      </div>
+      <a href="/projects/new"
+        class="inline-flex items-center rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
+        Create project
+      </a>
+    </div>
+  </div>
+
+  <div class="rounded-2xl border border-line bg-panel shadow-soft overflow-hidden">
+    <div class="border-b border-line px-6 py-4">
+      <h3 class="text-base font-semibold">Available projects</h3>
+    </div>
+
+    {% if entries %}
+    {% set ns = namespace(idx=0) %}
+    <div class="divide-y divide-line">
+      {% for entry in entries %}
+      {% if entry.kind == 'group' %}
+      <section class="px-6 py-5 bg-slate-50/40">
+        <div class="flex flex-col md:flex-row md:items-start justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <h4 class="font-semibold text-lg">{{ entry.name }}</h4>
+              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                {{ entry.genomes|length }} genome{% if entry.genomes|length != 1 %}s{% endif %}
+              </span>
+            </div>
+            <p class="mt-1 text-xs text-slate-500 font-mono">{{ entry.workspace_root }}</p>
+          </div>
+          <a href="/groups/{{ entry.name }}/genomes/new"
+            class="self-start rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50 shadow-sm">
+            + Add genome
+          </a>
+        </div>
+
+        {% if entry.copies.rows %}
+        <details class="mt-3 rounded-lg border border-slate-200 bg-white">
+          <summary class="cursor-pointer select-none px-3 py-2 text-sm font-semibold text-slate-700">
+            Gene copies per genome
+            <span class="ml-1 text-xs font-normal text-slate-500">annotated in BSniffer / copies in the project</span>
+          </summary>
+          <div class="overflow-x-auto px-3 pb-3">
+            <table class="min-w-full text-xs">
+              <thead>
+                <tr class="text-left text-slate-500">
+                  <th class="py-1.5 pr-4 font-semibold">Gene</th>
+                  {% for label in entry.copies.genomes %}
+                  <th class="py-1.5 px-3 font-semibold text-center">{{ label }}</th>
+                  {% endfor %}
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                {% for row in entry.copies.rows %}
+                <tr>
+                  <td class="py-1.5 pr-4 font-medium text-slate-700">{{ row.gene }}</td>
+                  {% for cell in row.cells %}
+                  <td class="py-1.5 px-3 text-center"
+                    title="{{ cell.accepted }} accepted, {{ cell.completed }} finished in GeneTuner, {{ cell.total }} copies">
+                    {% if cell.total %}
+                    <span class="font-semibold {% if cell.accepted %}text-emerald-700{% else %}text-slate-400{% endif %}">{{ cell.accepted }}</span>
+                    <span class="text-slate-400">/ {{ cell.total }}</span>
+                    {% else %}
+                    <span class="text-slate-300">–</span>
+                    {% endif %}
+                  </td>
+                  {% endfor %}
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </details>
+        {% endif %}
+
+        <div class="mt-3 rounded-xl border border-line bg-white divide-y divide-line">
+          {% for p in entry.genomes %}
+          {% set ns.idx = ns.idx + 1 %}
+          {{ project_card(p, ns.idx) }}
+          {% else %}
+          <p class="px-6 py-4 text-sm text-slate-500 italic">No genomes yet.</p>
+          {% endfor %}
+        </div>
+      </section>
+      {% else %}
+      {% set ns.idx = ns.idx + 1 %}
+      {{ project_card(entry, ns.idx) }}
+      {% endif %}
       {% endfor %}
     </div>
     {% else %}
@@ -363,6 +446,6 @@
 <div id="toast-container" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2"></div>
 
 <script src="{{ url_for('scripts', path='common.js') }}?v=summary-20260428"></script>
-<script src="{{ url_for('scripts', path='home.js') }}?v=expanded-state-1"></script>
+<script src="{{ url_for('scripts', path='home.js') }}?v=tbex-parallel-1"></script>
 
 {% endblock %}

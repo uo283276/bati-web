@@ -117,6 +117,22 @@ For each project BATI Web stores, in `PROJECTS_DIR`:
 Each project's metadata stores its own `workspace_root`, so different projects
 can point at different folders.
 
+### Projects with several genomes
+
+To annotate the same genes in several genomes, choose **Several genomes** in
+the new-project form and give each genome a short name and its FASTA file
+(more can be added later with **+ Add genome**). BATI reads one genome per
+`.gt` file, so each genome becomes an ordinary BATI project,
+`<project>__<genome>.gt`, and the group is recorded in `index.json`
+(`"groups"`). Each genome gets its own folder in the workspace root,
+`<genome>/prots` (a copy of the query proteins, so gene copies stay
+per genome), `<genome>/seqs`, `<genome>/tbn` and `<genome>/results`.
+
+The home page shows one card per genome and a table of gene copies per
+genome; BSniffer's gene navigator and the GeneTuner chooser list the genes
+of every genome, and BSniffer continues with the next genome when one is
+finished.
+
 These files hold no paths that depend on how BATI Web is run: the registry
 stores names relative to `PROJECTS_DIR`, the workflow state stores paths like
 the `.gt` file does (`results/geneA/geneA.xml`), and the user's folders are

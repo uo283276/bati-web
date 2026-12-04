@@ -3,7 +3,9 @@ GeneTuner pages and endpoints.
 
 ``auto`` picks a gene (or shows the chooser) and renders the editor; the
 editor then starts GeneTuner, sends actions, autosaves drafts and closes the
-session. Logic in ``services.genetuner_service``.
+session. In a multi-genome project the chooser lists the ready genes of every
+genome, and it is shown when this genome has none left. Logic in
+``services.genetuner_service``.
 """
 
 from __future__ import annotations
@@ -13,24 +15,32 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from ..services import genetuner_service
 from ..services.genetuner_service import GeneTunerError
+from ..services.multigenome_service import display_name
 from .common import http_error, project_name_from_gt_filename, templates
 
 router = APIRouter()
 
 
 @router.get("/projects/{gt_filename}/genetuner/auto", response_class=HTMLResponse)
-def genetuner_auto_select(request: Request, gt_filename: str, gene: str | None = Query(None)):
-    """Open the editor on the right gene, or let the user choose one."""
+def genetuner_auto_select(
+    request: Request, gt_filename: str, gene: str | None = Query(None), choose: bool = Query(False)
+):
+    """Open the editor on the right gene, or let the user choose one (``choose=1`` forces the chooser)."""
     project_name = project_name_from_gt_filename(gt_filename)
     try:
         choice = genetuner_service.choose_gene(project_name, gene)
+        sections = genetuner_service.ready_genes_by_genome(project_name)
     except Exception as exc:
         raise http_error(exc, project_name=project_name, context="genetuner.auto_select",
                          prefix="Could not read project JSON: ")
 
-    page = {"request": request, "project_name": project_name, "gt_filename": gt_filename}
-    if choice.needs_user_choice:
-        return templates.TemplateResponse("genetuner_select.html", {**page, "genes": choice.candidates})
+    page = {
+        "request": request, "project_name": project_name, "gt_filename": gt_filename,
+        "display_name": display_name(project_name),
+    }
+    ready_elsewhere = any(s["genes"] for s in sections if not s["current"])
+    if choose or choice.needs_user_choice or (choice.gene is None and ready_elsewhere):
+        return templates.TemplateResponse("genetuner_select.html", {**page, "sections": sections})
     if not choice.gene:
         msg = "<h3>All genes completed or none ready for GeneTuner!</h3><a href='/'>Go Back</a>"
         return HTMLResponse(f"<div style='padding:2rem;font-family:sans-serif'>{msg}</div>")

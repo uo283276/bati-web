@@ -256,8 +256,34 @@ def _wait_for_bgmix(project_name: str, session_id: str) -> None:
         job.update(status="error", stderr=str(exc))
 
 
+def _workspace_key(project_name: str) -> str | None:
+    metadata = load_project_metadata(project_name) or {}
+    root = metadata.get("workspace_root")
+    return os.path.realpath(to_container_accessible_path(root)) if isinstance(root, str) and root else None
+
+
+def _check_no_bgmix_in_same_workspace(project_name: str) -> None:
+    """Refuse to start while BGmix runs for another project with the same workspace root.
+
+    BGmix writes ``blast_summary.html`` into the shared working directory, so
+    two runs at once (typically two genomes of a multi-genome project) could
+    each pick up the other's result.
+    """
+    key = _workspace_key(project_name)
+    if not key:
+        return
+    for job in _bgmix_jobs.values():
+        other = job.get("project_name")
+        if job.get("status") in ("starting", "running") and other and _workspace_key(other) == key:
+            raise ValueError(
+                f"BGmix is already running for {other}, which shares this workspace folder. "
+                "Wait until it finishes and start it again."
+            )
+
+
 def start_bgmix_job(project_name: str, gt_filename: str) -> tuple[str, str]:
     """Prepare the inputs, start BGmix and return ``(session_id, first output)``."""
+    _check_no_bgmix_in_same_workspace(project_name)
     normalize_bgmix_tbn_headers(project_name)
     session_id, initial_transcript = start_bgmix_session(
         project_name=project_name,

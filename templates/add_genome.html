@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+
+{% block title %}BATI Web - Add genome to {{ group.name }}{% endblock %}
+
+{% block content %}
+<div class="max-w-3xl">
+  <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
+    <h2 class="text-lg font-semibold">Add a genome to {{ group.name }}</h2>
+    <div class="mt-2 rounded-xl bg-slate-50 p-4 text-sm text-muted">
+      The new genome gets its own folder in <code>{{ group.workspace_root }}</code> with a fresh copy of the
+      original protein sequences (<code>{{ group.prots_source }}</code>). Gene copies and renames made in the
+      other genomes are not carried over.
+      {% if group.genomes %}
+      <div class="mt-2">Genomes so far:
+        {% for g in group.genomes %}<span class="font-medium text-slate-700">{{ g.label }}</span>{% if not loop.last %}, {% endif %}{% endfor %}.
+      </div>
+      {% endif %}
+    </div>
+
+    <form action="/groups/{{ group.name }}/genomes/new" method="post" class="mt-6 space-y-5">
+      {% if error %}
+      <div class="rounded-lg bg-red-50 border border-red-200 p-4 text-sm text-red-800">
+        <div class="font-semibold mb-1">Genome was not added</div>
+        <div>{{ error }}</div>
+      </div>
+      {% endif %}
+
+      {# The file browser starts in the project's workspace root. #}
+      <input type="hidden" id="input-workspace" value="{{ group.workspace_root }}">
+
+      <div class="genome-row grid gap-5 md:grid-cols-[10rem_minmax(0,1fr)]">
+        <div>
+          <label class="mb-2 block text-sm font-medium">Genome name</label>
+          <input name="genome_labels" required maxlength="32" value="{{ label }}" placeholder="e.g. guppy"
+            class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+        </div>
+        <div>
+          <label class="mb-2 block text-sm font-medium">FASTA genome file</label>
+          <div class="flex gap-2">
+            <input id="input-genome" name="genome_paths" required value="{{ genome_path }}" onchange="suggestGenomeLabel(this)"
+              placeholder="/full/path/to/genome.fa"
+              class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+            <button type="button" onclick="openFileBrowser('input-genome', true)"
+              class="px-3 py-2 bg-slate-100 border border-slate-200 hover:bg-slate-200 text-sm font-medium rounded-lg whitespace-nowrap">Browse...</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <button type="submit"
+          class="inline-flex items-center rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
+          Add genome
+        </button>
+        <a href="/" class="text-sm text-muted hover:text-slate-900">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% include "_file_browser.html" %}
+
+<script src="{{ url_for('scripts', path='new_project.js') }}?v=multigenome-1" defer></script>
+{% endblock %}

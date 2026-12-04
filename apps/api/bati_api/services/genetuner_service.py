@@ -12,9 +12,14 @@ Why this file exists
 The page talks JSON with GeneTuner through ``bati_runner``; validating those
 answers and deciding which gene comes next is application logic.
 
+In a multi-genome project the chooser also lists the ready genes of the
+other genomes (``ready_genes_by_genome``), so the user can keep editing
+without going back to the home page.
+
 Main entry points
 -----------------
-``choose_gene``, ``start``, ``send_action``, ``autosave``, ``close``.
+``choose_gene``, ``ready_genes_by_genome``, ``start``, ``send_action``,
+``autosave``, ``close``.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from .bati_runner import send_genetuner_action, start_genetuner_session, stop_genetuner_session
+from .multigenome_service import group_genomes
 from .project_service import load_project_metadata
 from .project_state_service import (
     get_project_state,
@@ -77,6 +83,26 @@ def choose_gene(project_name: str, requested: str | None = None) -> GeneChoice:
     if len(candidates) == 1:
         return GeneChoice(gene=names[0], candidates=candidates)
     return GeneChoice(gene=None, candidates=candidates)
+
+
+def ready_genes_by_genome(project_name: str) -> list[dict[str, Any]]:
+    """Ready genes per genome for the chooser: this project, or every genome of its group.
+
+    Each item: ``label`` (None for a single-genome project), ``project``,
+    ``gt_filename``, ``current`` and ``genes`` (as ``ready_genes``).
+    """
+    genomes = group_genomes(project_name) or [
+        {"label": None, "project": project_name, "gt_filename": f"{project_name}.gt", "current": True}
+    ]
+    sections = []
+    for genome in genomes:
+        try:
+            genes = ready_genes(genome["project"])
+        except Exception as exc:
+            log_project_error(genome["project"], context="genetuner.ready_genes", error=exc)
+            genes = []
+        sections.append({**genome, "genes": genes})
+    return sections
 
 
 def _parse(project_name: str, raw: str, context: str, details: dict) -> dict[str, Any]:

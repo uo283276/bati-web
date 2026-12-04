@@ -105,7 +105,7 @@ plantilla Jinja, `project_name_from_gt_filename` y `http_error`.
 | Fichero | Páginas y endpoints | Servicio que usa |
 |---|---|---|
 | `home.py` | `/` (lista de proyectos), `/useful-links` | `overview_service`, `useful_links_service` |
-| `projects.py` | `/projects/new` (formulario y creación), copiar y renombrar genes, notas, summary | `project_service`, `gene_service`, `ensembl_import_service`, `summary_service` |
+| `projects.py` | `/projects/new` (formulario y creación, con uno o varios genomas), `/groups/<p>/genomes/new` (añadir genoma), copiar y renombrar genes, notas, summary | `project_service`, `multigenome_service`, `gene_service`, `ensembl_import_service`, `summary_service` |
 | `file_browser.py` | `/api/fs/list` (diálogo "Browse…") | `file_browser_service` |
 | `tbex.py` | `tbex-load`, `tbex-status` | `tbex_service` |
 | `bsniffer.py` | `bsniffer-load`, `bsniffer/view`, `state`, `action`, `close` | `bsniffer_service` |
@@ -125,6 +125,7 @@ plantilla Jinja, `project_name_from_gt_filename` y `http_error`.
 | `project_service.py` | Crear y borrar proyectos (montar el `.gt`, convertir las rutas del formulario, crear enlaces a carpetas externas), metadatos (`<proyecto>.json`) y notas. |
 | `gene_service.py` | Renombrar un gen en todos sus ficheros y en el estado; crear copias numeradas (`gen_2`…). |
 | `gt_service.py` | Leer el `.gt` y resolver sus carpetas: `get_results_dir`, `get_tbn_dir`. |
+| `multigenome_service.py` | Proyectos con varios genomas: crea un proyecto BATI por genoma, añade genomas, dice qué genomas acompañan a uno (para navegar) y calcula la tabla de copias por genoma. Ver sección 8b. |
 | `project_state_service.py` | `<proyecto>.state.json`: estado de cada gen (aceptado, saltado, sin hits, GeneTuner iniciado, borrador, completado), estado de BGmix y marcas de hits ya usados por otros genes. |
 
 **Pasos de BATI**
@@ -142,7 +143,7 @@ plantilla Jinja, `project_name_from_gt_filename` y `http_error`.
 
 | Fichero | Qué hace |
 |---|---|
-| `overview_service.py` | Las tarjetas de la página de inicio. Si un proyecto está roto, solo falla su tarjeta. |
+| `overview_service.py` | Las tarjetas de la página de inicio: una por proyecto, o una por genoma agrupadas bajo su proyecto multigenoma con la tabla de copias. Si un proyecto está roto, solo falla su tarjeta. |
 | `ensembl_import_service.py` | Modo "Download from Ensembl": convierte las listas del formulario en ficheros `hsa_GEN.aa`… |
 | `file_browser_service.py` | Listados del diálogo "Browse…", limitados a las carpetas compartidas. |
 | `useful_links_service.py` | Enlaces de la página de inicio (`useful_links.json`). |
@@ -275,6 +276,78 @@ antiguos se migran solos al usarlos.
 
 ---
 
+## 8b. Proyectos con varios genomas
+
+Sirven para anotar los mismos genes en varios genomas (por ejemplo, la
+perforina en esturión, guppy y killi) sin crear un proyecto suelto por
+genoma.
+
+**La idea:** BATI solo admite un genoma (`dbpath`) por `.gt`, y el Perl no
+se toca. Así que un proyecto multigenoma es un **grupo de proyectos BATI
+normales**, uno por genoma:
+
+```
+perf_human                         grupo, en index.json → "groups"
+ ├─ estur  → perf_human__estur.gt  (dbpath = genoma de esturión)
+ └─ guppy  → perf_human__guppy.gt  (dbpath = genoma de guppy)
+```
+
+Como cada genoma es un proyecto BATI completo, TBEX, BSniffer, GeneTuner,
+BGmix y summary funcionan igual que siempre, genoma a genoma. Lo nuevo está
+en `multigenome_service.py` y en la interfaz.
+
+**En disco**, dentro de la carpeta de trabajo del proyecto, cada genoma
+tiene su carpeta con la misma forma que un proyecto suelto:
+
+```
+<workspace_root>/<genoma>/prots/     copia de las proteínas de consulta
+<workspace_root>/<genoma>/seqs/      copia de los nucleótidos (opcional)
+<workspace_root>/<genoma>/tbn/       salida de TBEX
+<workspace_root>/<genoma>/results/   salida de BSniffer, GeneTuner, BGmix, summary
+```
+
+Las proteínas **se copian por genoma** porque BATI localiza la consulta de
+cada gen por el nombre del fichero (BSniffer y GeneTuner leen
+`ppath/<gen>.aa`), así que cada copia de un gen (`hsa_PRF1_2`) necesita su
+propio `.aa`. "Copiar gen" y "renombrar gen" escriben en esa carpeta, y cada
+especie tiene su propio número de copias: con una carpeta compartida, las
+copias de un genoma aparecerían en los demás. Al añadir un genoma más tarde
+se copian otra vez desde la carpeta original (`prots_source` del grupo), sin
+las copias de los demás.
+
+El registro del grupo en `index.json` guarda: nombre, `workspace_root`,
+`prots_source`, `nucs_source`, extensiones y la lista de genomas
+(`label` → nombre del proyecto BATI). Solo rutas del host y nombres, así que
+sigue siendo portable.
+
+**Crear:** `create_multigenome_project` valida todo antes de escribir nada
+(nombres, ficheros de genoma, carpetas libres). Si un genoma falla a mitad,
+borra los que ya había creado y sus carpetas.
+
+**En la interfaz:**
+
+- *Portada:* el proyecto aparece con una tarjeta por genoma (la misma tarjeta
+  de siempre, que ahora es la macro `project_card` de `home.html`) y una
+  tabla "Gene copies per genome". La tabla compara por **gen de consulta**,
+  no por copia, porque cada especie tiene un número distinto de copias: cada
+  celda es "aceptadas en BSniffer / copias en ese genoma". El gen de origen
+  de una copia se saca de `duplicate_genes` en los metadatos
+  (`gene_root`).
+- *BSniffer:* el navegador de genes lista los genes de todos los genomas.
+  Elegir uno de otro genoma cierra la sesión actual y abre el otro. Cuando un
+  genoma no tiene más genes pendientes, se pasa solo al siguiente
+  (`next_pending_gene`).
+- *GeneTuner:* el selector muestra los genes listos de todos los genomas, y
+  el botón "Other genes" del editor vuelve a él (el gen queda como borrador).
+- *BGmix:* no se deja lanzar en un genoma mientras corre en otro del mismo
+  proyecto, porque BGmix escribe `blast_summary.html` en la carpeta de
+  trabajo compartida y podrían cruzarse los resultados.
+
+Los proyectos de un solo genoma no cambian. Los que ya existían no se
+convierten en grupos.
+
+---
+
 ## 9. Configuración
 
 Todo se lee en `settings.py` desde variables de entorno. La tabla completa
@@ -309,6 +382,7 @@ python -m unittest discover -s tests
 | `test_portable_paths.py` | Migración de `index.json` y `state.json` y reparación de enlaces. |
 | `test_project_services.py` | Crear proyectos, genes, notas, enlaces, BGmix y summary. |
 | `test_workflow_services.py` | BSniffer (pantalla y acciones), elección de gen en GeneTuner y errores HTTP. |
+| `test_multigenome.py` | Proyectos multigenoma: carpetas y `.gt` por genoma, validación y deshacer si falla, copias y renombrados independientes por genoma, navegación entre genomas, portada y rutas. |
 | `test_routes.py`, `test_bati_runner.py` | Rutas y casos límite del runner. |
 
 Los tests no necesitan Docker. Para probar de verdad, usa los botones

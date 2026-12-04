@@ -18,11 +18,17 @@ module also migrates older layouts:
 - projects created before the registry existed (bare ``.gt``/``.json`` files);
 - external-folder symlinks that point at the other mode's paths.
 
+It also stores the multi-genome groups (``"groups"`` in ``index.json``): a
+group is a project with several genomes, and each genome is an ordinary BATI
+project listed under ``"projects"`` (see ``multigenome_service``).
+
 Main entry points
 -----------------
 ``list_gt_projects``, ``get_project_record``, ``get_project_gt_path``,
 ``get_project_metadata_path``, ``get_project_state_file_path``,
-``register_project``, ``remove_project_from_registry``.
+``register_project``, ``remove_project_from_registry``,
+``list_group_records``, ``get_group_record``, ``save_group_record``,
+``find_group_of_project``.
 """
 
 from __future__ import annotations
@@ -365,6 +371,52 @@ def _migrate_legacy_project_to_registry(project_name: str) -> dict[str, str] | N
     )
     register_project(record)
     return record
+
+
+# ── multi-genome groups ──────────────────────────────────────────────────────
+# Stored as {"groups": {name: record}} next to "projects" in index.json. The
+# record holds host paths and project names only, so it stays portable.
+
+def list_group_records() -> dict[str, dict]:
+    """All multi-genome groups by name."""
+    groups = _read_project_registry().get("groups")
+    if not isinstance(groups, dict):
+        return {}
+    return {name: rec for name, rec in groups.items() if isinstance(rec, dict)}
+
+
+def get_group_record(group_name: str) -> dict | None:
+    """One group's record, or None."""
+    return list_group_records().get(validate_project_name(group_name))
+
+
+def save_group_record(record: dict) -> None:
+    """Add or replace a group in ``index.json``."""
+    registry = _read_project_registry()
+    groups = registry.get("groups")
+    if not isinstance(groups, dict):
+        groups = registry["groups"] = {}
+    record["updated_at"] = now_iso()
+    record.setdefault("created_at", record["updated_at"])
+    groups[validate_project_name(record["name"])] = record
+    _write_project_registry(registry)
+
+
+def remove_group_record(group_name: str) -> None:
+    """Remove a group (its genome projects are left alone)."""
+    registry = _read_project_registry()
+    groups = registry.get("groups")
+    if isinstance(groups, dict) and groups.pop(group_name, None) is not None:
+        _write_project_registry(registry)
+
+
+def find_group_of_project(project_name: str) -> tuple[dict, str] | None:
+    """``(group record, genome label)`` for a genome project, or None."""
+    for record in list_group_records().values():
+        for genome in record.get("genomes") or []:
+            if isinstance(genome, dict) and genome.get("project") == project_name:
+                return record, str(genome.get("label", ""))
+    return None
 
 
 def get_project_gt_path(project_name: str) -> str:

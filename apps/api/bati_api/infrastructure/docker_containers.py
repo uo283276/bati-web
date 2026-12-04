@@ -41,6 +41,7 @@ import subprocess
 import hashlib
 import json
 import re
+import threading
 from functools import lru_cache
 from typing import Optional
 
@@ -254,23 +255,47 @@ def _mount_args(spec: tuple[str, str], target: str) -> list[str]:
     return ["--mount", f"type={kind},source={source},target={target}"]
 
 
+# One lock per container name. Two jobs that need the same container (for
+# example TBEX started on two genomes of a multi-genome project at once) would
+# otherwise both try to create it, and Docker rejects the second
+# ("container name already in use").
+_CONTAINER_LOCKS: dict[str, threading.Lock] = {}
+_CONTAINER_LOCKS_GUARD = threading.Lock()
+
+
+def _container_lock(name: str) -> threading.Lock:
+    with _CONTAINER_LOCKS_GUARD:
+        return _CONTAINER_LOCKS.setdefault(name, threading.Lock())
+
+
 def ensure_bati_container(
     workspace_root: Optional[str] = None,
     external_mounts: Optional[dict[str, str]] = None,
 ) -> str:
     """
     Ensure BATI container exists and is running.
-    
+
+    Safe to call from several threads at once: calls for the same container
+    wait for each other, so it is created only once.
+
     Args:
         workspace_root: The workspace root to mount. If None, uses global WORKSPACE_DIR.
         external_mounts: Optional dict mapping link key (projects/<p>/<link>) → host folder.
-    
+
     Returns:
         Container name
     """
-    settings = get_settings()
-
     name = get_bati_container_name(workspace_root, external_mounts)
+    with _container_lock(name):
+        return _ensure_bati_container(name, workspace_root, external_mounts)
+
+
+def _ensure_bati_container(
+    name: str,
+    workspace_root: Optional[str],
+    external_mounts: Optional[dict[str, str]],
+) -> str:
+    settings = get_settings()
 
     # Use provided workspace_root or global
     if workspace_root is None:

@@ -4,7 +4,9 @@ BSniffer pages and endpoints.
 Flow: ``bsniffer-load`` opens the next pending gene (skipping genes without
 hits) and redirects to the view; the view polls ``state``; buttons post to
 ``action``. When BSniffer finishes a gene it closes, and the page is sent back
-to ``bsniffer-load`` for the next one. Logic in ``services.bsniffer_service``.
+to ``bsniffer-load`` for the next one. In a multi-genome project, when this
+genome has no pending genes the next genome's are opened, and the navigator
+can jump to a gene of any genome. Logic in ``services.bsniffer_service``.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from ..services import bsniffer_service
 from ..services.bati_runner import stop_bsniffer_session
+from ..services.multigenome_service import display_name
 from .common import http_error, project_name_from_gt_filename, templates
 
 router = APIRouter()
@@ -49,10 +52,14 @@ def _open_or_redirect(project_name: str, gt_filename: str, gene: str, msg: str |
 
 def _load_next(gt_filename: str, msg: str | None = None) -> RedirectResponse:
     project_name = project_name_from_gt_filename(gt_filename)
-    gene = bsniffer_service.first_pending_gene(project_name)
-    if not gene:
+    found = bsniffer_service.next_pending_gene(project_name)
+    if not found:
         return _redirect("/?msg=" + quote(f"No pending genes left. {msg}" if msg else "No pending genes left."))
-    return _open_or_redirect(project_name, gt_filename, gene, msg)
+    target, gene = found
+    if target != project_name:
+        moved = f"Moved to {display_name(target)}."
+        msg = f"{msg} {moved}" if msg else moved
+    return _open_or_redirect(target, f"{target}.gt", gene, msg)
 
 
 @router.get("/projects/{gt_filename}/bsniffer-load")
@@ -68,9 +75,12 @@ def bsniffer_load(gt_filename: str):
 
 
 @router.post("/projects/{gt_filename}/bsniffer-load-gene")
-def bsniffer_load_gene(gt_filename: str, gene_name: str = Form(...)):
-    """Open a specific gene chosen in the gene navigator."""
-    return _open_or_redirect(project_name_from_gt_filename(gt_filename), gt_filename, gene_name, None)
+def bsniffer_load_gene(gt_filename: str, gene_name: str = Form(...), close_session_id: Optional[str] = Form(None)):
+    """Open a gene chosen in the navigator (possibly of another genome), closing the current session."""
+    project_name = project_name_from_gt_filename(gt_filename)
+    if close_session_id:
+        stop_bsniffer_session(close_session_id)
+    return _open_or_redirect(project_name, gt_filename, gene_name, None)
 
 
 @router.get("/projects/{project_name}/bsniffer/view", response_class=HTMLResponse)

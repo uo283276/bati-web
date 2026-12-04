@@ -13,9 +13,14 @@ BSniffer is a terminal program; ``bati_runner`` only sends keys and collects
 its output. Interpreting that output and deciding what each choice means for
 the project (accepted, skipped, no hits) is application logic and lives here.
 
+In a multi-genome project the gene navigator lists the genes of every
+genome, and when one genome has no pending genes left the next genome with
+pending genes is opened (``next_pending_gene``).
+
 Main entry points
 -----------------
-``first_pending_gene``, ``open_gene``, ``session_view``, ``apply_action``.
+``first_pending_gene``, ``next_pending_gene``, ``open_gene``,
+``session_view``, ``apply_action``.
 """
 
 from __future__ import annotations
@@ -33,6 +38,7 @@ from .bati_runner import (
     stop_bsniffer_session,
 )
 from .gt_service import get_results_dir
+from .multigenome_service import display_name, genome_of_project, group_genomes
 from .project_service import load_project_metadata
 from .project_state_service import (
     annotate_tbn_used_hits,
@@ -122,8 +128,16 @@ def build_view_context(project_name: str, session_id: str, stdout: str) -> dict[
     else:
         tbn_content = f"TBN file not found: {tbn_path}"
 
+    found = genome_of_project(project_name)
+    genomes = [
+        {**genome, "genes": genome_genes(genome["project"])}
+        for genome in group_genomes(project_name)
+    ]
     return {
         "project_name": project_name,
+        "display_name": display_name(project_name),
+        "genome_label": found[1] if found else None,
+        "genomes": genomes,  # empty for a single-genome project
         "session_id": session_id,
         "gene_name": gene_name,
         "contig_name": state["contig"],
@@ -156,6 +170,36 @@ def first_pending_gene(project_name: str) -> str | None:
     for gene in get_all_bsniffer_genes(project_name):
         if gene["status"] == "pending":
             return gene["name"]
+    return None
+
+
+def genome_genes(project_name: str) -> list[dict[str, Any]]:
+    """Genes of one genome for the navigator (empty if they cannot be read)."""
+    try:
+        return get_all_bsniffer_genes(project_name)
+    except Exception as exc:
+        log_project_error(project_name, context="bsniffer.list_genes", error=exc)
+        return []
+
+
+def next_pending_gene(project_name: str) -> tuple[str, str] | None:
+    """``(project, gene)`` to open next: this genome first, then the others of its group."""
+    gene = first_pending_gene(project_name)
+    if gene:
+        return project_name, gene
+    genomes = group_genomes(project_name)
+    current = next((i for i, g in enumerate(genomes) if g["current"]), -1)
+    # Continue with the genomes after this one, then wrap around.
+    for genome in genomes[current + 1:] + genomes[:max(current, 0)]:
+        if genome["current"]:
+            continue
+        try:
+            gene = first_pending_gene(genome["project"])
+        except Exception as exc:
+            log_project_error(genome["project"], context="bsniffer.next_genome", error=exc)
+            continue
+        if gene:
+            return genome["project"], gene
     return None
 
 

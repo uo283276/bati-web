@@ -1,28 +1,11 @@
 {% extends "base.html" %}
 
-{% block title %}BSniffer - {{ project_name }}{% endblock %}
+{% block title %}BSniffer - {{ display_name }}{% endblock %}
 
 {% block content %}
-{# Root element carries session context for JS #}
-<div class="space-y-6" id="bsniffer-app"
-  data-project="{{ project_name }}"
-  data-session="{{ session_id }}">
-
-  <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
-    <div class="flex items-start justify-between gap-4">
-      <div>
-        <h1 class="text-lg font-semibold">BSniffer</h1>
-        <br/>
-
-        <!-- Gene Search / Navigation Dropdown -->
-        <div class="relative w-80" id="gene-selector">
-          <label class="block text-xs font-semibold uppercase tracking-wide text-muted mb-1">Navigate Genes</label>
-          <input type="text" id="geneSearch"
-            class="w-full rounded-lg border border-line px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-            placeholder="Search genes…" onclick="toggleGeneList()" oninput="filterGenes()" autocomplete="off" />
-          <div id="geneDropdown"
-            class="absolute z-10 hidden mt-1 w-full max-h-64 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg">
-            {% for gene in all_genes %}
+{# Navigator entries for one genome; genes of another genome close this session first. #}
+{% macro gene_items(genes, gt_filename, is_current) %}
+            {% for gene in genes %}
             {% set passed = gene.status == 'skipped' or gene.status == 'accepted' or gene.status == 'no_hits' %}
             {% if passed %}
             <div
@@ -32,19 +15,55 @@
               <span class="text-[10px] tracking-wider uppercase font-semibold">{{ gene.status }}</span>
             </div>
             {% else %}
-            <form method="post" action="/projects/{{ project_name }}.gt/bsniffer-load-gene"
+            <form method="post" action="/projects/{{ gt_filename }}/bsniffer-load-gene"
               class="gene-item block border-b border-slate-50 last:border-0" data-name="{{ gene.name|lower }}">
               <input type="hidden" name="gene_name" value="{{ gene.name }}">
+              <input type="hidden" name="close_session_id" value="{{ session_id }}">
               <button type="submit"
                 class="w-full text-left flex justify-between items-center px-4 py-2 text-sm transition-colors
-                  {% if gene.name == gene_name %}bg-blue-50 text-blue-700 font-semibold{% else %}text-slate-700 hover:bg-slate-50 font-medium{% endif %}">
+                  {% if is_current and gene.name == gene_name %}bg-blue-50 text-blue-700 font-semibold{% else %}text-slate-700 hover:bg-slate-50 font-medium{% endif %}">
                 <span>{{ gene.name }}</span>
-                {% if gene.name == gene_name %}<span
+                {% if is_current and gene.name == gene_name %}<span
                   class="text-[10px] bg-blue-100 text-blue-700 px-2 rounded-full">current</span>{% endif %}
               </button>
             </form>
             {% endif %}
             {% endfor %}
+{% endmacro %}
+
+{# Root element carries session context for JS #}
+<div class="space-y-6" id="bsniffer-app"
+  data-project="{{ project_name }}"
+  data-session="{{ session_id }}">
+
+  <div class="rounded-2xl border border-line bg-panel shadow-soft p-6">
+    <div class="flex items-start justify-between gap-4">
+      <div>
+        <h1 class="text-lg font-semibold">BSniffer
+          <span class="ml-2 text-sm font-medium text-slate-500">{{ display_name }}</span>
+          {% if genome_label %}<span class="ml-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 align-middle">genome {{ genome_label }}</span>{% endif %}
+        </h1>
+        <br/>
+
+        <!-- Gene Search / Navigation Dropdown -->
+        <div class="relative w-80" id="gene-selector">
+          <label class="block text-xs font-semibold uppercase tracking-wide text-muted mb-1">Navigate Genes{% if genomes %} (all genomes){% endif %}</label>
+          <input type="text" id="geneSearch"
+            class="w-full rounded-lg border border-line px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+            placeholder="Search genes…" onclick="toggleGeneList()" oninput="filterGenes()" autocomplete="off" />
+          <div id="geneDropdown"
+            class="absolute z-10 hidden mt-1 w-full max-h-64 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg">
+            {% if genomes %}
+            {% for genome in genomes %}
+            <div class="sticky top-0 z-10 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider border-b border-slate-100
+              {% if genome.current %}bg-blue-50 text-blue-700{% else %}bg-slate-100 text-slate-500{% endif %}">
+              Genome {{ genome.label }}{% if genome.current %} · current{% endif %}
+            </div>
+            {{ gene_items(genome.genes, genome.gt_filename, genome.current) }}
+            {% endfor %}
+            {% else %}
+            {{ gene_items(all_genes, project_name ~ '.gt', true) }}
+            {% endif %}
           </div>
         </div>
       </div>
@@ -146,7 +165,7 @@
         <h3 class="text-base font-semibold">Current BSniffer TBN</h3>
       </div>
       <div class="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">
-        {{ project_name }}
+        {{ display_name }}
       </div>
     </div>
 

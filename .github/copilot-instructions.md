@@ -37,6 +37,7 @@ apps/api/bati_api/
 │   ├── gene_service.py         rename / copy genes
 │   ├── project_state_service.py workflow state (<project>.state.json)
 │   ├── gt_service.py           .gt parsing, project folders
+│   ├── multigenome_service.py  projects with several genomes (one .gt per genome)
 │   ├── bati_runner.py          runs the Perl tools (subprocess / pexpect)
 │   ├── tbex_service.py, bsniffer_service.py, genetuner_service.py,
 │   │   bgmix_service.py, summary_service.py   one per BATI step
@@ -65,6 +66,11 @@ docs/guia-del-codigo.md        code walk-through (Spanish)
   projects folder; `{project}.state.json` stores `.gt`-style relative paths;
   user folders are stored as host paths. Do not write absolute container paths
   into project files.
+- **Multi-genome projects** are groups of ordinary BATI projects
+  (`<group>__<genome>.gt`), recorded under `"groups"` in `index.json`. BATI
+  reads one genome per `.gt`; do not try to put several genomes in one.
+  Each genome has its own copy of the query proteins (`<genome>/prots`),
+  because BATI finds a gene's query by file name and copy counts differ.
 - **Pass `<name>.gt` to the BATI tools**, never the bare name: a project with
   external folders also has a `projects/<name>/` folder that BATI would open.
 - **External folders** (e.g. a genome in another `DATA_n`) are linked from

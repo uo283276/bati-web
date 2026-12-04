@@ -13,7 +13,11 @@ polls ``get_tbex_job_status``. At most one TBEX job runs per project.
 
 Main entry points
 -----------------
-``start_tbex_job``, ``get_tbex_job_status``.
+``start_tbex_job``, ``get_tbex_job_status``, ``is_tbex_running``.
+
+Several projects (for example the genomes of a multi-genome project) can run
+TBEX at the same time: each one writes into its own ``tbn`` folder and
+indexes its own genome.
 """
 
 from __future__ import annotations
@@ -65,6 +69,12 @@ def start_tbex_job(project_name: str, gt_filename: str) -> dict[str, str]:
         "job_id": project_name,
         "message": f"TBEX started in background. Poll /projects/{gt_filename}/tbex-status for result.",
     }
+
+
+def is_tbex_running(project_name: str) -> bool:
+    """True while TBEX runs for the project (the home page shows it after a reload)."""
+    job = _tbex_jobs.get(project_name)
+    return bool(job) and job.get("status") == "running"
 
 
 def get_tbex_job_status(project_name: str) -> dict[str, Any]:

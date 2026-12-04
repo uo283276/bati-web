@@ -1,0 +1,41 @@
+{# File/folder picker used by the project forms (driven by scripts/new_project.js). #}
+<!-- File Browser Modal -->
+<div id="file-modal" class="fixed inset-0 z-50 hidden">
+  <div class="absolute inset-0 bg-black/40 backdrop-blur-sm" onclick="closeFileBrowser()"></div>
+  <div
+    class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white rounded-xl shadow-2xl w-[600px] max-w-[90vw] max-h-[85vh] flex flex-col overflow-hidden">
+    <!-- Header -->
+    <div class="px-4 py-3 border-b border-line flex justify-between items-center bg-slate-50">
+      <h3 class="font-semibold text-slate-800" id="file-modal-title">Select Location</h3>
+      <button onclick="closeFileBrowser()" class="text-slate-400 hover:text-slate-600">
+        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- Navigation Bar -->
+    <div class="px-4 py-2 border-b border-line flex gap-2 items-center bg-white">
+      <button id="btn-up" onclick="goUp()"
+        class="p-1.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 disabled:opacity-50 disabled:cursor-not-allowed">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18" />
+        </svg>
+      </button>
+      <div
+        class="flex-1 bg-slate-50 border border-slate-200 rounded px-3 py-1.5 text-sm font-mono text-slate-600 truncate"
+        id="current-path-display">
+        Loading...
+      </div>
+      <button onclick="confirmSelection()"
+        class="px-3 py-1.5 bg-accent hover:bg-blue-700 text-white text-sm font-medium rounded">
+        Select
+      </button>
+    </div>
+
+    <!-- File List -->
+    <div class="flex-1 overflow-y-auto p-2" id="file-list-container">
+      <!-- populated via JS -->
+    </div>
+  </div>
+</div>

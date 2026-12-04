@@ -79,26 +79,37 @@
     initProjectDetailsState();
   });
 
-  window.loadTbex = async function(gtFilename, loopIndex) {
+  // TBEX can run for several projects at once (e.g. every genome of a
+  // multi-genome project). The page reloads to show the new genes only when
+  // no other TBEX it is following is still running.
+  let tbexRunning = 0;
+  let reloadWhenIdle = false;
+
+  function setTbexBusy(loopIndex, busy, label) {
     const btn = document.getElementById(`btn-tbex-${loopIndex}`);
     const statusEl = document.getElementById(`status-tbex-${loopIndex}`);
-    const originalContent = btn.innerHTML;
+    if (!btn) return;
+    if (busy) {
+      if (!btn.dataset.originalContent) btn.dataset.originalContent = btn.innerHTML;
+      btn.disabled = true;
+      btn.classList.add('opacity-50', 'cursor-not-allowed');
+      btn.innerHTML = `<span class="inline-block animate-spin mr-2">↻</span> ${label}`;
+      if (statusEl) statusEl.classList.remove('hidden');
+    } else {
+      btn.disabled = false;
+      btn.classList.remove('opacity-50', 'cursor-not-allowed');
+      if (btn.dataset.originalContent) btn.innerHTML = btn.dataset.originalContent;
+      if (statusEl) statusEl.classList.add('hidden');
+    }
+  }
 
-    btn.disabled = true;
-    btn.classList.add('opacity-50', 'cursor-not-allowed');
-    btn.innerHTML = `<span class="inline-block animate-spin mr-2">↻</span> Starting...`;
-    if (statusEl) { statusEl.textContent = 'Starting TBEX...'; statusEl.classList.remove('hidden'); }
-
+  async function followTbex(gtFilename, loopIndex) {
+    const statusEl = document.getElementById(`status-tbex-${loopIndex}`);
+    tbexRunning += 1;
+    setTbexBusy(loopIndex, true, 'Running...');
     try {
-      const startRes = await fetch(`/projects/${gtFilename}/tbex-load`, { method: 'POST' });
-      if (!startRes.ok) {
-        const err = await readJsonResponse(startRes);
-        notify('Error', err.detail || 'Failed to start TBEX', 'error');
-        return;
-      }
-      
       let elapsed = 0;
-      const maxWait = 300;
+      const maxWait = 1800;
       while (elapsed < maxWait) {
         await new Promise(r => setTimeout(r, 3000));
         elapsed += 3;
@@ -108,24 +119,51 @@
         const pollData = await pollRes.json();
         if (pollData.status === 'running') continue;
         if (pollData.status === 'success') {
-          notify('TBEX Complete', pollData.message, 'success');
-          setTimeout(() => window.location.reload(), 1500);
-          return;
+          notify('TBEX Complete', `${gtFilename}: ${pollData.message}`, 'success');
+          reloadWhenIdle = true;
+        } else if (pollData.status === 'error') {
+          notify('TBEX Error', `${gtFilename}: ${pollData.message}`, 'error');
         }
-        if (pollData.status === 'error') {
-          notify('TBEX Error', pollData.message, 'error');
-          return;
-        }
+        // 'not_started': the result was already collected elsewhere (another tab).
+        return;
       }
     } catch (err) {
       notify('Error', 'Network error: ' + err.message, 'error');
     } finally {
-      btn.disabled = false;
-      btn.classList.remove('opacity-50', 'cursor-not-allowed');
-      btn.innerHTML = originalContent;
-      if (statusEl) statusEl.classList.add('hidden');
+      tbexRunning -= 1;
+      setTbexBusy(loopIndex, false);
+      if (tbexRunning === 0 && reloadWhenIdle) {
+        setTimeout(() => { if (tbexRunning === 0) window.location.reload(); }, 1500);
+      }
     }
   }
+
+  window.loadTbex = async function(gtFilename, loopIndex) {
+    setTbexBusy(loopIndex, true, 'Starting...');
+    const statusEl = document.getElementById(`status-tbex-${loopIndex}`);
+    if (statusEl) statusEl.textContent = 'Starting TBEX...';
+    try {
+      const startRes = await fetch(`/projects/${gtFilename}/tbex-load`, { method: 'POST' });
+      if (!startRes.ok) {
+        const err = await readJsonResponse(startRes);
+        notify('Error', err.detail || 'Failed to start TBEX', 'error');
+        setTbexBusy(loopIndex, false);
+        return;
+      }
+    } catch (err) {
+      notify('Error', 'Network error: ' + err.message, 'error');
+      setTbexBusy(loopIndex, false);
+      return;
+    }
+    followTbex(gtFilename, loopIndex);
+  }
+
+  // After a reload, keep following the TBEX runs that are still going.
+  window.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('[data-tbex-running="1"]').forEach(btn => {
+      followTbex(btn.dataset.tbexProject, btn.dataset.tbexIndex);
+    });
+  });
 
   window.addGeneCopy = async function(projectName, geneName) {
     if (!confirm(`Create a copy of gene ${geneName}?`)) return;

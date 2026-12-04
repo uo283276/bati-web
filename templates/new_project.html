@@ -38,6 +38,27 @@
       </div>
 
       <div>
+        <label class="mb-2 block text-sm font-medium">Genomes</label>
+        <div class="flex gap-2">
+          <label class="flex items-center gap-2 px-4 py-2 rounded-lg border border-line cursor-pointer">
+            <input type="radio" name="genome_mode" value="single" {% if prefill.genome_mode != 'multi' %}checked{% endif %}
+              onchange="toggleGenomeMode('single')">
+            <span class="text-sm font-medium">One genome</span>
+          </label>
+          <label class="flex items-center gap-2 px-4 py-2 rounded-lg border border-line cursor-pointer">
+            <input type="radio" name="genome_mode" value="multi" {% if prefill.genome_mode == 'multi' %}checked{% endif %}
+              onchange="toggleGenomeMode('multi')">
+            <span class="text-sm font-medium">Several genomes</span>
+          </label>
+        </div>
+        <p id="multi-genome-help" class="mt-2 text-xs text-muted hidden">
+          The same genes are annotated in every genome. Each genome gets its own folder inside the workspace root
+          (<code>&lt;genome&gt;/prots</code>, <code>tbn</code>, <code>results</code>) with a copy of the protein
+          sequences, so gene copies in one genome do not affect the others. You can add more genomes later.
+        </p>
+      </div>
+
+      <div>
         <label class="mb-2 block text-sm font-medium">
           Workspace root (base path)
           <span class="ml-1 text-xs font-normal text-muted"> - where the project data will be stored. All the folders
@@ -59,6 +80,7 @@
           class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
       </div>
 
+      <div id="single-genome-folders" class="space-y-5">
       <div>
         <label class="mb-2 block text-sm font-medium">
           Results folder
@@ -82,6 +104,7 @@
           <button type="button" onclick="openFileBrowser('input-tbn', false)"
             class="px-3 py-2 bg-slate-100 border border-slate-200 hover:bg-slate-200 text-sm font-medium rounded-lg whitespace-nowrap">Browse...</button>
         </div>
+      </div>
       </div>
 
       <!-- Upload mode fields -->
@@ -179,6 +202,7 @@
         </div>
       </div>
 
+      <div id="single-genome-db">
       <div>
         <label class="mb-2 block text-sm font-medium">
           Database path
@@ -192,11 +216,38 @@
             class="px-3 py-2 bg-slate-100 border border-slate-200 hover:bg-slate-200 text-sm font-medium rounded-lg whitespace-nowrap">Browse...</button>
         </div>
       </div>
+      </div>
+
+      <div id="multi-genome" class="hidden">
+        <label class="mb-2 block text-sm font-medium">
+          Genomes
+          <span class="ml-1 text-xs font-normal text-muted"> - a short name (e.g. guppy) and the FASTA genome file of each one</span>
+        </label>
+        <div id="genome-rows" class="space-y-2">
+          {% for label, path in (prefill_genomes or [('', ''), ('', '')]) %}
+          <div class="genome-row flex gap-2">
+            <input name="genome_labels" value="{{ label }}" placeholder="Name" maxlength="32"
+              class="w-36 shrink-0 rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+            <input id="genome-path-{{ loop.index }}" name="genome_paths" value="{{ path }}" placeholder="/full/path/to/genome.fa"
+              onchange="suggestGenomeLabel(this)"
+              class="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+            <button type="button" onclick="openFileBrowser('genome-path-{{ loop.index }}', true)"
+              class="px-3 py-2 bg-slate-100 border border-slate-200 hover:bg-slate-200 text-sm font-medium rounded-lg whitespace-nowrap">Browse...</button>
+            <button type="button" onclick="removeGenomeRow(this)" title="Remove genome"
+              class="px-2 py-2 text-slate-400 hover:text-red-600 text-sm rounded-lg">✕</button>
+          </div>
+          {% endfor %}
+        </div>
+        <button type="button" onclick="addGenomeRow()"
+          class="mt-2 rounded-lg border border-line bg-white px-3 py-1.5 text-sm font-medium hover:bg-slate-50">
+          + Add genome
+        </button>
+      </div>
 
       <div class="flex items-center gap-3">
         <button type="submit"
           class="inline-flex items-center rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
-          Create .gt
+          Create project
         </button>
 
         <a href="/" class="text-sm text-muted hover:text-slate-900">Cancel</a>
@@ -205,47 +256,8 @@
   </div>
 </div>
 
-<!-- File Browser Modal -->
-<div id="file-modal" class="fixed inset-0 z-50 hidden">
-  <div class="absolute inset-0 bg-black/40 backdrop-blur-sm" onclick="closeFileBrowser()"></div>
-  <div
-    class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white rounded-xl shadow-2xl w-[600px] max-w-[90vw] max-h-[85vh] flex flex-col overflow-hidden">
-    <!-- Header -->
-    <div class="px-4 py-3 border-b border-line flex justify-between items-center bg-slate-50">
-      <h3 class="font-semibold text-slate-800" id="file-modal-title">Select Location</h3>
-      <button onclick="closeFileBrowser()" class="text-slate-400 hover:text-slate-600">
-        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-        </svg>
-      </button>
-    </div>
+{% include "_file_browser.html" %}
 
-    <!-- Navigation Bar -->
-    <div class="px-4 py-2 border-b border-line flex gap-2 items-center bg-white">
-      <button id="btn-up" onclick="goUp()"
-        class="p-1.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 disabled:opacity-50 disabled:cursor-not-allowed">
-        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18" />
-        </svg>
-      </button>
-      <div
-        class="flex-1 bg-slate-50 border border-slate-200 rounded px-3 py-1.5 text-sm font-mono text-slate-600 truncate"
-        id="current-path-display">
-        Loading...
-      </div>
-      <button onclick="confirmSelection()"
-        class="px-3 py-1.5 bg-accent hover:bg-blue-700 text-white text-sm font-medium rounded">
-        Select
-      </button>
-    </div>
-
-    <!-- File List -->
-    <div class="flex-1 overflow-y-auto p-2" id="file-list-container">
-      <!-- populated via JS -->
-    </div>
-  </div>
-</div>
-
-<script src="{{ url_for('scripts', path='new_project.js') }}?v=gene-autocomplete-rank-1" defer></script>
+<script src="{{ url_for('scripts', path='new_project.js') }}?v=multigenome-1" defer></script>
 
 {% endblock %}

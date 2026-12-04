@@ -36,6 +36,7 @@ from ..infrastructure.paths import (
 )
 from .project_registry import (
     get_project_metadata_path,
+    get_group_record,
     get_project_record,
     get_project_state_file_path,
     make_project_record,
@@ -208,11 +209,21 @@ def create_gt_project(data: ProjectCreateInput) -> dict:
         Dictionary with keys: gt_path, json_path, workspace_root, external_links
     """
     name = validate_project_name(data.project_name)
+    for label, value in (
+        ("Results folder", data.results_path),
+        ("tblastn folder", data.tbn_path),
+        ("Protein sequences folder", data.prots_path),
+        ("Database path", data.dbpath),
+    ):
+        if not (value or "").strip():
+            raise ValueError(f"{label} is required.")
     workspace_root = validate_workspace_root(data.workspace_root)
     paths = ensure_workspace_structure()
-    
+
     if get_project_record(name):
         raise FileExistsError(f"Project {name} already exists in project registry.")
+    if get_group_record(name):
+        raise FileExistsError(f"A multi-genome project called {name} already exists.")
     
     # BATI project definitions are app metadata, so they always live in the
     # fixed projects-info directory. User documents remain in workspace_root or

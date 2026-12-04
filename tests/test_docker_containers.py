@@ -143,5 +143,35 @@ class ContainerServiceTests(unittest.TestCase):
         self.assertIn("socket unavailable", response.body.decode())
 
 
+
+class ContainerConcurrencyTests(unittest.TestCase):
+    def test_same_container_is_prepared_by_one_thread_at_a_time(self) -> None:
+        import threading
+        import time
+        from apps.api.bati_api.infrastructure import docker_containers
+
+        inside = {"now": 0, "max": 0}
+        lock = threading.Lock()
+
+        def slow(name, workspace_root, external_mounts):
+            with lock:
+                inside["now"] += 1
+                inside["max"] = max(inside["max"], inside["now"])
+            time.sleep(0.05)
+            with lock:
+                inside["now"] -= 1
+            return name
+
+        with patch.object(docker_containers, "_ensure_bati_container", side_effect=slow), \
+             patch.object(docker_containers, "get_bati_container_name", return_value="bati-web-session-x"):
+            threads = [threading.Thread(target=docker_containers.ensure_bati_container, args=("/ws",))
+                       for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(inside["max"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

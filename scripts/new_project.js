@@ -47,7 +47,80 @@
             }
         }
 
+        const genomeMode = document.querySelector('input[name="genome_mode"]:checked');
+        if (genomeMode && genomeMode.value === 'multi') {
+            const rows = [...document.querySelectorAll('#genome-rows .genome-row')]
+                .map(row => [row.querySelector('input[name="genome_labels"]').value.trim(),
+                             row.querySelector('input[name="genome_paths"]').value.trim()])
+                .filter(([label, path]) => label || path);
+            if (!rows.length) {
+                alert('Add at least one genome.');
+                return false;
+            }
+            const incomplete = rows.find(([label, path]) => !label || !path);
+            if (incomplete) {
+                alert('Every genome needs a name and a FASTA file.');
+                return false;
+            }
+            const labels = rows.map(([label]) => label.toLowerCase());
+            if (new Set(labels).size !== labels.length) {
+                alert('Each genome needs a different name.');
+                return false;
+            }
+        }
+
         return true;
+    }
+
+    // --- One genome / several genomes ---
+    // Hidden fields are disabled so the browser neither validates nor sends them.
+    function toggleGenomeMode(mode) {
+        const multi = mode === 'multi';
+        const toggle = (id, show) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.classList.toggle('hidden', !show);
+            el.querySelectorAll('input, button').forEach(input => { input.disabled = !show; });
+        };
+        toggle('single-genome-folders', !multi);
+        toggle('single-genome-db', !multi);
+        toggle('multi-genome', multi);
+        const help = document.getElementById('multi-genome-help');
+        if (help) help.classList.toggle('hidden', !multi);
+    }
+
+    let genomeRowCounter = 1000;
+
+    function addGenomeRow() {
+        const rows = document.getElementById('genome-rows');
+        const template = rows.querySelector('.genome-row');
+        const row = template.cloneNode(true);
+        const id = `genome-path-${genomeRowCounter++}`;
+        row.querySelectorAll('input').forEach(input => { input.value = ''; input.disabled = false; });
+        const pathInput = row.querySelector('input[name="genome_paths"]');
+        pathInput.id = id;
+        row.querySelector('button[onclick^="openFileBrowser"]').setAttribute('onclick', `openFileBrowser('${id}', true)`);
+        rows.appendChild(row);
+        row.querySelector('input[name="genome_labels"]').focus();
+    }
+
+    function removeGenomeRow(button) {
+        const rows = document.querySelectorAll('#genome-rows .genome-row');
+        const row = button.closest('.genome-row');
+        if (rows.length > 1) {
+            row.remove();
+        } else {
+            row.querySelectorAll('input').forEach(input => { input.value = ''; });
+        }
+    }
+
+    // Suggest a genome name from the file name (GCF_904066995.2_P_reticulata.fna → GCF_904066995.2_P_reticulata).
+    function suggestGenomeLabel(pathInput) {
+        const labelInput = pathInput.closest('.genome-row')?.querySelector('input[name="genome_labels"]');
+        if (!labelInput || labelInput.value.trim()) return;
+        const fileName = pathInput.value.trim().split(/[\\/]/).pop() || '';
+        const base = fileName.replace(/\.(fa|fna|fasta|fas|seq|txt)(\.gz)?$/i, '');
+        labelInput.value = base.replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/__+/g, '_').slice(0, 32);
     }
     
     function openFileBrowser(inputId, _allowFiles) {
@@ -93,6 +166,8 @@
     window.addEventListener('DOMContentLoaded', () => {
         const checked = document.querySelector('input[name="sequence_mode"]:checked');
         if (checked) toggleContentMode(checked.value);
+        const genomeMode = document.querySelector('input[name="genome_mode"]:checked');
+        if (genomeMode) toggleGenomeMode(genomeMode.value);
     });
     
     function goUp() {
@@ -104,7 +179,9 @@
     
     function confirmSelection() {
         if (activeInputId && currentPath) {
-            document.getElementById(activeInputId).value = currentPath;
+            const input = document.getElementById(activeInputId);
+            input.value = currentPath;
+            input.dispatchEvent(new Event('change'));
             closeFileBrowser();
         }
     }

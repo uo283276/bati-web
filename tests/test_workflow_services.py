@@ -88,6 +88,22 @@ class GeneTunerChoiceTests(unittest.TestCase):
         self.assertIsNone(self._choose({"a": {**ready, "genetuner_completed": True}}).gene)
 
 
+class TbexJobTests(unittest.TestCase):
+    def test_several_projects_can_run_tbex_at_once(self) -> None:
+        from apps.api.bati_api.services import tbex_service
+
+        with patch.dict(tbex_service._tbex_jobs, clear=True), \
+             patch.object(tbex_service.threading, "Thread") as thread:
+            self.assertEqual(tbex_service.start_tbex_job("p__a", "p__a.gt")["status"], "running")
+            self.assertEqual(tbex_service.start_tbex_job("p__b", "p__b.gt")["status"], "running")
+            self.assertEqual(thread.call_count, 2)
+            self.assertTrue(tbex_service.is_tbex_running("p__a"))
+            self.assertTrue(tbex_service.is_tbex_running("p__b"))
+            # The same project is not started twice.
+            self.assertIn("already running", tbex_service.start_tbex_job("p__a", "p__a.gt")["message"])
+            self.assertEqual(thread.call_count, 2)
+
+
 class SmallHelpersTests(unittest.TestCase):
     def test_species_prefix(self) -> None:
         self.assertEqual(species_prefix("homo_sapiens"), "hsa")

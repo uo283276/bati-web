@@ -10,7 +10,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.status import HTTP_303_SEE_OTHER
 
-from ..services.overview_service import list_project_overviews
+from ..services.overview_service import list_home_entries
 from ..services.useful_links_service import add_useful_link, list_useful_links
 from .common import templates
 
@@ -19,12 +19,12 @@ router = APIRouter()
 
 @router.get("/", response_class=HTMLResponse)
 def home(request: Request):
-    """Project cards with progress, plus the useful-links panel."""
+    """Project cards (one per genome, grouped by multi-genome project) and useful links."""
     return templates.TemplateResponse(
         "home.html",
         {
             "request": request,
-            "projects": list_project_overviews(),
+            "entries": list_home_entries(),
             "useful_links": list_useful_links(),
             "link_error": request.query_params.get("link_error", ""),
         },

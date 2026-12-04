@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}GeneTuner - {{ project_name }}{% endblock %}
+{% block title %}GeneTuner - {{ display_name }}{% endblock %}
 
 {% block content %}
 <div class="space-y-3" id="gt-app">
@@ -15,10 +15,15 @@
         </h2>
         <p class="mt-0.5 text-xs text-slate-600">
           Adjusting bounds for <strong class="text-slate-800">{{ gene }}</strong> in project <strong
-            class="text-slate-800">{{ project_name }}</strong>.
+            class="text-slate-800">{{ display_name }}</strong>.
         </p>
       </div>
       <div class="flex items-center gap-2">
+        {# Leaving the page keeps the gene as a draft (autosave + close beacon). #}
+        <a href="/projects/{{ gt_filename }}/genetuner/auto?choose=1"
+          class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium transition-colors hover:bg-slate-50">
+          Other genes
+        </a>
         <button onclick="exitGenetuner()" id="btn-back"
           class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium transition-colors hover:bg-slate-50">
           Exit
