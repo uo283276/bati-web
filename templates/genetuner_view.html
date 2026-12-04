@@ -19,6 +19,10 @@
         </p>
       </div>
       <div class="flex items-center gap-2">
+        <button onclick="openOverview()" title="Whole region, like map.html (v)"
+          class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium transition-colors hover:bg-slate-50">
+          Overview <span class="ml-1 text-[10px] font-mono text-slate-400">v</span>
+        </button>
         {# Leaving the page keeps the gene as a draft (autosave + close beacon). #}
         <a href="/projects/{{ gt_filename }}/genetuner/auto?choose=1"
           class="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium transition-colors hover:bg-slate-50">
@@ -71,6 +75,7 @@
             Saved</div>
           </div>
         </div>
+        <div id="region-strip" class="gt-strip mt-1.5" title="Whole region: click to move the cursor there"></div>
         <div id="aa-extension-display"
           class="hidden mt-1 w-full truncate text-[11px] font-mono text-emerald-300"
           title="Projected query amino acid at the cursor and current exon boundaries">AA guide waiting for state</div>
@@ -156,6 +161,16 @@
           <span>Next Exon</span>
           <span class="bg-blue-200/50 text-blue-800 text-[10px] px-2 py-0.5 rounded">↓ (kd)</span>
         </button>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <button onclick="gotoWarning(-1)" data-warning-nav
+          class="px-3 py-2 border border-red-200 bg-red-50/50 text-red-700 rounded-lg text-sm hover:bg-red-100 transition disabled:opacity-40 disabled:cursor-not-allowed">
+          ← Warning <span class="text-[10px] font-mono">(b)</span></button>
+        <button onclick="gotoWarning(1)" data-warning-nav
+          class="px-3 py-2 border border-red-200 bg-red-50/50 text-red-700 rounded-lg text-sm hover:bg-red-100 transition disabled:opacity-40 disabled:cursor-not-allowed">
+          Warning <span class="text-[10px] font-mono">(n)</span> →</button>
+        <div id="warning-summary" class="col-span-2 text-[11px] text-slate-500">No exon has warnings.</div>
       </div>
 
       <div class="grid grid-cols-2 gap-2">
@@ -361,5 +376,64 @@
   </div>
 </div>
 
-<script src="{{ url_for('scripts', path='genetuner_view.js') }}?v=strand-copy-refprotein-2" defer data-gt-filename="{{ gt_filename }}" data-gene="{{ gene }}"></script>
+<!-- Overview Modal: the whole region laid out like GeneTuner's map.html -->
+<div id="overview-modal" class="fixed inset-0 z-50 hidden">
+  <div class="absolute inset-0 bg-black/50 backdrop-blur-sm" onclick="closeOverview()"></div>
+  <div class="absolute inset-4 md:inset-8 bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+    <div class="border-b border-line px-5 py-3 flex flex-wrap items-center gap-3">
+      <div class="mr-auto">
+        <h3 class="text-base font-semibold text-slate-900">Overview of {{ gene }}</h3>
+        <p id="overview-subtitle" class="text-xs text-slate-500"></p>
+      </div>
+      <label class="flex items-center gap-1.5 text-xs text-slate-600">
+        <input type="checkbox" id="overview-fold" checked onchange="renderOverview()"> Hide long introns
+      </label>
+      <label class="flex items-center gap-1.5 text-xs text-slate-600">
+        <input type="checkbox" id="overview-frames" checked onchange="renderOverview()"> Translations
+      </label>
+      <button onclick="closeOverview()"
+        class="rounded-lg border border-line bg-white px-3 py-1.5 text-sm font-medium hover:bg-slate-50">Close (Esc)</button>
+    </div>
+    <div class="px-5 pt-3">
+      <div id="overview-strip" class="gt-strip gt-strip-light"></div>
+      <div id="overview-exons" class="mt-2 flex flex-wrap gap-1.5 text-xs"></div>
+      <p class="mt-2 text-[11px] text-slate-400">Click a base to move the cursor there. Grey: exons (blue: the current one);
+        yellow: the translated frame; red: stops and warnings.</p>
+    </div>
+    <div id="overview-map" class="gt-map flex-1 overflow-auto px-5 py-3"></div>
+  </div>
+</div>
+
+<style>
+  .gt-strip { position: relative; height: 22px; cursor: pointer; }
+  .gt-strip-axis { position: absolute; left: 0; right: 0; top: 10px; height: 2px; background: #334155; }
+  .gt-strip-hit { position: absolute; top: 17px; height: 3px; min-width: 2px; background: #34d399; opacity: .8; }
+  .gt-strip-window { position: absolute; top: 0; bottom: 0; background: rgba(148,163,184,.18); border: 1px solid rgba(148,163,184,.5); border-radius: 3px; pointer-events: none; }
+  .gt-strip-exon { position: absolute; top: 3px; height: 14px; min-width: 4px; background: #3b82f6; border-radius: 2px; overflow: hidden; }
+  .gt-strip-exon span { display: block; font: 700 9px/14px ui-monospace, monospace; color: white; text-align: center; pointer-events: none; }
+  .gt-strip-exon.has-warning { background: #ef4444; }
+  .gt-strip-exon.is-current { outline: 2px solid #fff; z-index: 1; }
+  .gt-strip-cursor { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fbbf24; pointer-events: none; z-index: 2; }
+  .gt-strip-light .gt-strip-axis { background: #cbd5e1; }
+  .gt-strip-light .gt-strip-exon.is-current { outline-color: #0f172a; }
+  .gt-map { font-family: "Courier New", ui-monospace, monospace; font-size: 13px; line-height: 1.25; }
+  .gt-map-line { margin-bottom: .8em; white-space: nowrap; }
+  .gt-map-genome { font-weight: 700; color: #0f172a; }
+  .gt-map-genome span { cursor: pointer; }
+  .gt-map-genome span:hover { background: #fde68a; }
+  .gt-map-sep { color: #94a3b8; }
+  .gt-map-rev { color: #64748b; }
+  .gt-map-frame { color: #94a3b8; }
+  .gt-map-exon { background: #cbcbcb; }
+  .gt-map-exon.is-current { background: #bfdbfe; }
+  .gt-map-cursor { outline: 2px solid #f59e0b; outline-offset: -1px; }
+  .gt-map-cds { background: #ffffa5; color: #0f172a; }
+  .gt-map-stop { color: #dc2626; font-weight: 700; }
+  .gt-map-warning { float: right; white-space: normal; max-width: 22rem; margin-left: 1em; padding: 2px 6px; font-family: Arial, sans-serif; font-size: 12px; background: #fad2d2; border: 1px solid #f87171; border-radius: 4px; }
+  .gt-map-fold { margin: .2em 0 .9em; padding: 3px 8px; font-family: Arial, sans-serif; font-size: 12px; color: #475569; background: #f1f5f9; border: 1px dashed #cbd5e1; border-radius: 4px; cursor: pointer; }
+  .gt-map-fold:hover { background: #e2e8f0; }
+</style>
+
+<script src="{{ url_for('scripts', path='genetuner_overview.js') }}?v=overview-1" defer></script>
+<script src="{{ url_for('scripts', path='genetuner_view.js') }}?v=overview-1" defer data-gt-filename="{{ gt_filename }}" data-gene="{{ gene }}"></script>
 {% endblock %}

@@ -169,7 +169,7 @@ Tailwind) tiene su JavaScript en `scripts/` con el mismo nombre:
 | `home.html` | `home.js`, `common.js` | Botones de cada paso, consulta del estado de TBEX, notas, renombrar y copiar genes. |
 | `new_project.html` | `new_project.js` | Formulario y diálogo "Browse…", con la lista de carpetas compartidas. |
 | `bsniffer_view.html` / `bsniffer_loading.html` | `bsniffer_view.js` / `bsniffer_loading.js` | Consulta `state` y envía `action`. |
-| `genetuner_select.html` / `genetuner_view.html` | `genetuner_view.js` | Editor de exones; habla JSON con GeneTuner. |
+| `genetuner_select.html` / `genetuner_view.html` | `genetuner_view.js`, `genetuner_overview.js` | Editor de exones; habla JSON con GeneTuner. `genetuner_overview.js` son funciones puras sobre ese JSON: saltar al exón con warnings siguiente o anterior (teclas `n` / `b`), la barra con toda la región encima del editor y la vista **Overview** (tecla `v`), que dibuja la región entera como el `map.html` de GeneTuner (60 pb por línea, coordenadas, hebra complementaria, tres marcos, exones y warnings, intrones largos plegados) pero a partir del estado en vivo, sin esperar a guardar. Un clic en una base mueve el cursor allí. |
 | `bgmix_view.html` | `bgmix_view.js` | Salida en directo y resultado. |
 | `summary_view.html` | — | Muestra `summary.txt`. |
 
@@ -383,9 +383,10 @@ python -m unittest discover -s tests
 | `test_project_services.py` | Crear proyectos, genes, notas, enlaces, BGmix y summary. |
 | `test_workflow_services.py` | BSniffer (pantalla y acciones), elección de gen en GeneTuner y errores HTTP. |
 | `test_multigenome.py` | Proyectos multigenoma: carpetas y `.gt` por genoma, validación y deshacer si falla, copias y renombrados independientes por genoma, navegación entre genomas, portada y rutas. |
+| `test_genetuner_overview.py` | Las funciones de `genetuner_overview.js`, ejecutadas con Node (se saltan si no hay Node): orden de exones, salto entre warnings, marco de lectura entre exones y el mapa. |
 | `test_routes.py`, `test_bati_runner.py` | Rutas y casos límite del runner. |
 
-Los tests no necesitan Docker. Para probar de verdad, usa los botones
+Los tests no necesitan Docker (los de `genetuner_overview.js` usan Node si está instalado). Para probar de verdad, usa los botones
 "Docker test" y "BATI test" de la página de inicio, o haz un flujo completo.
 
 ---

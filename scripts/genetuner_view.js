@@ -404,10 +404,10 @@
 
   let lastSpcTime = 0;
 
-  async function sendAction(actionStr) {
+  async function sendAction(actionStr, options = {}) {
     if (!sessionId) return;
 
-    if (actionStr === ' ') {
+    if (actionStr === ' ' && !options.force) {
       // Blur FIRST so the browser can't re-fire a click on the focused button,
       // THEN check the debounce timestamp. The original code did these in the
       // wrong order — blur after the debounce check was already too late.
@@ -494,6 +494,135 @@
     }
   }
 
+  // ===== Jumps, warnings and overview =====
+  async function jumpTo(internalPos) {
+    if (!currentState) return;
+    // In exon editing mode a jump would drag the exon boundary along, so
+    // leave that mode first (not subject to the space-bar debounce).
+    if (currentState.step === 3) await sendAction(' ', { force: true });
+    if (currentState.step === 3) {
+      msgEl.innerText = 'Finish editing the exon (space) before jumping.';
+      return false;
+    }
+    await sendAction(`ctrlg:${realpos(internalPos)}`);
+    return true;
+  }
+
+  async function gotoWarning(direction) {
+    const exon = currentState && GTOverview.findWarningExon(currentState, direction);
+    if (!exon) {
+      msgEl.innerText = 'No exon has warnings.';
+      return;
+    }
+    if (!(await jumpTo(exon.start))) return;
+    msgEl.innerText = `Exon ${exon.number}: ${exon.warnings.join('; ')}`;
+  }
+
+  function updateWarningSummary() {
+    const summary = document.getElementById('warning-summary');
+    const flagged = currentState ? GTOverview.warningExons(currentState) : [];
+    document.querySelectorAll('[data-warning-nav]').forEach(btn => { btn.disabled = flagged.length === 0; });
+    if (!summary) return;
+    summary.textContent = flagged.length
+      ? `Warnings in exon${flagged.length > 1 ? 's' : ''} ${flagged.map(ex => ex.number).join(', ')}.`
+      : 'No exon has warnings.';
+  }
+
+  const regionStrip = document.getElementById('region-strip');
+  const overviewModal = document.getElementById('overview-modal');
+  const overviewMap = document.getElementById('overview-map');
+  const overviewExpanded = new Set();
+
+  function renderStrip() {
+    if (regionStrip) regionStrip.innerHTML = currentState ? GTOverview.buildStripHtml(currentState, lastRenderedRange) : '';
+  }
+
+  function overviewOpen() {
+    return overviewModal && !overviewModal.classList.contains('hidden');
+  }
+
+  function renderOverview() {
+    if (!currentState || !overviewModal) return;
+    const scrollTop = overviewMap.scrollTop;
+    const exons = GTOverview.sortedExons(currentState);
+    const contig = currentState.contig || {};
+    document.getElementById('overview-subtitle').textContent =
+      `${contig.chr || ''} (${Number(currentState.strand) === -1 ? '-' : '+'} strand), `
+      + `${currentState.full_seq.length} bp, ${exons.length} exon${exons.length === 1 ? '' : 's'}`;
+    document.getElementById('overview-strip').innerHTML = GTOverview.buildStripHtml(currentState, lastRenderedRange);
+    document.getElementById('overview-exons').innerHTML = exons.map(ex =>
+      `<a href="#gt-map-exon-${ex.number}" data-exon-link="${ex.number}" class="px-2 py-0.5 rounded border `
+      + (ex.warnings.length ? 'border-red-300 bg-red-50 text-red-700' : 'border-slate-200 bg-slate-50 text-slate-700')
+      + ` hover:brightness-95" title="${ex.warnings.join("; ").replace(/"/g, "&quot;")}">Exon ${ex.number}${ex.warnings.length ? ' ⚠' : ''}</a>`
+    ).join('') || '<span class="text-slate-400">No exons yet.</span>';
+    overviewMap.innerHTML = GTOverview.buildMapHtml(currentState, {
+      foldIntrons: document.getElementById('overview-fold').checked,
+      showFrames: document.getElementById('overview-frames').checked,
+      expanded: overviewExpanded,
+    });
+    overviewMap.scrollTop = scrollTop;
+  }
+
+  function scrollOverviewTo(internalPos) {
+    const target = overviewMap.querySelector(`[data-jump="${internalPos}"]`)
+      || [...overviewMap.querySelectorAll('[data-jump]')].reduce((best, el) => {
+        const d = Math.abs(Number(el.dataset.jump) - internalPos);
+        return !best || d < best.d ? { el, d } : best;
+      }, null)?.el;
+    if (target) target.scrollIntoView({ block: 'center' });
+  }
+
+  function openOverview() {
+    if (!currentState) return;
+    overviewModal.classList.remove('hidden');
+    renderOverview();
+    scrollOverviewTo(currentState.current_position || 0);
+  }
+
+  function closeOverview() {
+    overviewModal.classList.add('hidden');
+  }
+
+  regionStrip?.addEventListener('click', (e) => {
+    const block = e.target.closest('[data-jump]');
+    if (block) return jumpTo(Number(block.dataset.jump));
+    // A click on the axis moves to that point of the region.
+    if (!currentState?.full_seq) return;
+    const rect = regionStrip.getBoundingClientRect();
+    jumpTo(Math.round(((e.clientX - rect.left) / rect.width) * (currentState.full_seq.length - 1)));
+  });
+
+  document.getElementById('overview-strip')?.addEventListener('click', (e) => {
+    const block = e.target.closest('[data-jump]');
+    if (block) scrollOverviewTo(Number(block.dataset.jump));
+  });
+
+  document.getElementById('overview-exons')?.addEventListener('click', (e) => {
+    const link = e.target.closest('[data-exon-link]');
+    if (!link) return;
+    e.preventDefault();
+    document.getElementById(`gt-map-exon-${link.dataset.exonLink}`)?.scrollIntoView({ block: 'center' });
+  });
+
+  overviewMap?.addEventListener('click', async (e) => {
+    const fold = e.target.closest('[data-fold]');
+    if (fold) {
+      const id = fold.dataset.fold;
+      if (overviewExpanded.has(id)) overviewExpanded.delete(id); else overviewExpanded.add(id);
+      renderOverview();
+      return;
+    }
+    const base = e.target.closest('[data-jump]');
+    if (!base) return;
+    closeOverview();
+    await jumpTo(Number(base.dataset.jump));
+  });
+
+  window.gotoWarning = gotoWarning;
+  window.openOverview = openOverview;
+  window.closeOverview = closeOverview;
+  window.renderOverview = renderOverview;
+
   // ===== Exit Flow =====
   function exitGenetuner() {
     document.getElementById('exit-gene-name').textContent = gene;
@@ -578,7 +707,9 @@
     }
 
     updateAAGuide();
+    updateWarningSummary();
     renderSequence();
+    if (overviewOpen()) renderOverview();
   }
 
   /**
@@ -857,6 +988,7 @@
     }
 
     seqContainer.innerHTML = html;
+    renderStrip();
 
     // Scroll cursor into view
     const cursorEl = seqContainer.querySelector(`[data-internal="${cpos}"]`);
@@ -938,7 +1070,7 @@
 
     // If in exon editing mode (step 3), exit first
     if (currentState && currentState.step === 3) {
-      await sendAction(' ');
+      await sendAction(' ', { force: true });
     }
 
     // Move cursor to drop position
@@ -966,7 +1098,7 @@
     // If we're in exon editing mode, exit it FIRST so the jump 
     // doesn't accidentally pull the exon boundary with it.
     if (currentState && currentState.step === 3) {
-      await sendAction(' ');
+      await sendAction(' ', { force: true });
     }
 
     sendAction(`ctrlg:${bioPos}`);
@@ -981,6 +1113,10 @@
   // ===== Keyboard shortcuts =====
   document.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (overviewOpen()) {
+      if (e.key === 'Escape' || e.key === 'v') closeOverview();
+      return;
+    }
     // Don't handle keys when modal is open
     if (!document.getElementById('exit-modal').classList.contains('hidden')) return;
 
@@ -1032,6 +1168,12 @@
       } else {
         sendAction(mapped);
       }
+    } else if ((e.key === 'n' || e.key === 'b') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      gotoWarning(e.key === 'n' ? 1 : -1);
+    } else if (e.key === 'v' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      openOverview();
     } else if (e.key === 'q' && !e.ctrlKey && !e.metaKey) {
       exitGenetuner();
     }
